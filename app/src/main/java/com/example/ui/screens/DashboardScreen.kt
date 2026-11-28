@@ -1,0 +1,846 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddShoppingCart
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.PendingActions
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Update
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.model.Artisan
+import com.example.model.ArtisanAssignment
+import com.example.model.ArtisanPaymentCollection
+import com.example.model.ArtisanProgressEvent
+import com.example.model.CollectionVerificationStatus
+import com.example.model.OrderDispatch
+import com.example.model.ProgressEventStatus
+import com.example.model.Toy
+import com.example.model.ToyOrder
+import com.example.model.UserProfile
+import com.example.model.UserRole
+import com.example.model.formatDate
+import com.example.model.formatInr
+import com.example.ui.components.AppFormDialog
+import com.example.ui.components.bringIntoViewOnIme
+import com.example.ui.components.formatRecordedByLabel
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.WarningAmber
+
+enum class AppTab(val label: String) {
+    DASHBOARD("Dashboard"),
+    TOYS("Toys"),
+    MATERIAL_CALC("Material Calc"),
+    ARTISANS("Artisans"),
+    ORDERS("Orders"),
+    DISPATCH("Dispatch"),
+    REPORTS("Reports"),
+    SETTINGS("Settings")
+}
+
+@Composable
+fun DashboardScreen(
+    userProfile: UserProfile?,
+    effectiveRole: UserRole,
+    toys: List<Toy>,
+    artisans: List<Artisan>,
+    orders: List<ToyOrder>,
+    assignments: List<ArtisanAssignment>,
+    dispatches: List<OrderDispatch>,
+    collections: List<ArtisanPaymentCollection> = emptyList(),
+    progressEvents: List<ArtisanProgressEvent> = emptyList(),
+    usersById: Map<String, UserProfile> = emptyMap(),
+    isSubmitting: Boolean = false,
+    onVerifyCollection: (
+        collection: ArtisanPaymentCollection,
+        approve: Boolean,
+        note: String,
+        onDone: () -> Unit
+    ) -> Unit = { _, _, _, done -> done() },
+    onVerifyProgress: (event: ArtisanProgressEvent, approve: Boolean) -> Unit = { _, _ -> },
+    onNavigateTab: (AppTab) -> Unit
+) {
+    val totalOrderedQty = orders.sumOf { it.quantity }
+    val totalDispatchedQty = orders.sumOf { it.dispatchedQty }
+    val pendingOrderBalance = (totalOrderedQty - totalDispatchedQty).coerceAtLeast(0L)
+    val artisanPendingQty = assignments.sumOf { it.pendingBalanceQty }
+    val fulfillmentRatio = if (totalOrderedQty > 0L) {
+        (totalDispatchedQty.toFloat() / totalOrderedQty.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val pendingCollections = collections.filter {
+        it.verificationStatusEnum == CollectionVerificationStatus.PENDING_VERIFICATION
+    }
+    val pendingProgress = progressEvents.filter {
+        it.statusEnum == ProgressEventStatus.PENDING_REVIEW
+    }
+    var rejectingCollection by remember { mutableStateOf<ArtisanPaymentCollection?>(null) }
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        AsyncImage(
+                            model = R.drawable.img_hero_workshop,
+                            contentDescription = "Handmade crochet workshop",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(164.dp)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentScale = ContentScale.Crop
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(164.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.15f),
+                                            Color.Black.copy(alpha = 0.68f)
+                                        )
+                                    )
+                                )
+                        )
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(16.dp)
+                        ) {
+                            Text(
+                                text = "Namaste, ${userProfile?.displayName?.ifBlank { "Studio Lead" } ?: "Studio Lead"}",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "${effectiveRole.displayName} • ${toys.size} Toys • ${artisans.size} Artisans",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    KpiCard(
+                        title = "Total Ordered",
+                        value = totalOrderedQty.toString(),
+                        subtitle = "${orders.size} orders",
+                        icon = Icons.Default.AddShoppingCart,
+                        accent = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    KpiCard(
+                        title = "Dispatched",
+                        value = totalDispatchedQty.toString(),
+                        subtitle = "${dispatches.size} bundles",
+                        icon = Icons.Default.LocalShipping,
+                        accent = SuccessGreen,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    KpiCard(
+                        title = "Pending Orders",
+                        value = pendingOrderBalance.toString(),
+                        subtitle = "$artisanPendingQty with artisans",
+                        icon = Icons.Default.PendingActions,
+                        accent = WarningAmber,
+                        modifier = Modifier.weight(1f)
+                    )
+                    val activeArtisansCount = artisans.count { it.active }
+                    KpiCard(
+                        title = "Active Catalog",
+                        value = "${toys.size} / $activeArtisansCount",
+                        subtitle = "Toys / Active Artisans",
+                        icon = Icons.Default.Inventory2,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Overall Fulfillment", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "${(fulfillmentRatio * 100f).toInt()}%",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { fulfillmentRatio },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        Text(
+                            text = "$totalDispatchedQty of $totalOrderedQty ordered dolls dispatched across foundation centers",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (pendingCollections.isNotEmpty() || pendingProgress.isNotEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.5f)),
+                        modifier = Modifier.testTag("dashboard_child_sync_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Update,
+                                        contentDescription = null,
+                                        tint = WarningAmber
+                                    )
+                                    Text(
+                                        text = "Artisan Child Sync Inbox",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                TextButton(onClick = { onNavigateTab(AppTab.ARTISANS) }) {
+                                    Text("Open Artisans")
+                                }
+                            }
+
+                            if (pendingCollections.isNotEmpty()) {
+                                Text(
+                                    text = "${pendingCollections.size} payment collection(s) awaiting Admin verification (${formatInr(pendingCollections.sumOf { it.amount })})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = WarningAmber,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                pendingCollections.take(3).forEach { col ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${col.artisanName} • ${col.orderCode}",
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
+                                                Text(
+                                                    text = "${formatInr(col.amount)} via ${col.paymentModeEnum.label} • ${formatDate(col.collectionDateMillis)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (effectiveRole.canVerifyCollections()) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    IconButton(
+                                                        enabled = !isSubmitting,
+                                                        onClick = { onVerifyCollection(col, true, "Verified by Admin", {}) },
+                                                        modifier = Modifier
+                                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                            .testTag("dashboard_verify_btn_${col.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.CheckCircle,
+                                                            contentDescription = "Verify payment ${col.orderCode}",
+                                                            tint = SuccessGreen
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        enabled = !isSubmitting,
+                                                        onClick = { rejectingCollection = col },
+                                                        modifier = Modifier
+                                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                            .testTag("dashboard_reject_btn_${col.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Close,
+                                                            contentDescription = "Reject payment ${col.orderCode}",
+                                                            tint = MaterialTheme.colorScheme.error
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (pendingCollections.size > 3) {
+                                    Text(
+                                        text = "+${pendingCollections.size - 3} more payment(s) in Open Artisans",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (pendingProgress.isNotEmpty()) {
+                                if (pendingCollections.isNotEmpty()) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                                }
+                                Text(
+                                    text = "${pendingProgress.size} production progress update(s) awaiting Admin verification",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                pendingProgress.take(3).forEach { ev ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${ev.artisanName}: +${ev.qtyCompletedDelta} pcs ready (${ev.orderCode})",
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
+                                                Text(
+                                                    text = ev.note.ifBlank { ev.toyName },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (effectiveRole.canVerifyCollections()) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    IconButton(
+                                                        enabled = !isSubmitting,
+                                                        onClick = { onVerifyProgress(ev, true) },
+                                                        modifier = Modifier
+                                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                            .testTag("dashboard_verify_progress_${ev.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.CheckCircle,
+                                                            contentDescription = "Verify progress ${ev.orderCode}",
+                                                            tint = SuccessGreen
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        enabled = !isSubmitting,
+                                                        onClick = { onVerifyProgress(ev, false) },
+                                                        modifier = Modifier
+                                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                            .testTag("dashboard_dismiss_progress_${ev.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Close,
+                                                            contentDescription = "Dismiss progress ${ev.orderCode}",
+                                                            tint = MaterialTheme.colorScheme.error
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (pendingProgress.size > 3) {
+                                    Text(
+                                        text = "+${pendingProgress.size - 3} more progress update(s) in Open Artisans",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "Quick Actions",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickActionTile(
+                        label = "Toy Master",
+                        icon = Icons.Default.Inventory2,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = { onNavigateTab(AppTab.TOYS) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_toys")
+                    )
+                    QuickActionTile(
+                        label = "Artisans",
+                        icon = Icons.Default.Groups,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = { onNavigateTab(AppTab.ARTISANS) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_artisans")
+                    )
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickActionTile(
+                        label = "Orders & Assign",
+                        icon = Icons.Default.AddShoppingCart,
+                        tint = WarningAmber,
+                        onClick = { onNavigateTab(AppTab.ORDERS) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_orders")
+                    )
+                    QuickActionTile(
+                        label = "Dispatch",
+                        icon = Icons.Default.LocalShipping,
+                        tint = SuccessGreen,
+                        onClick = { onNavigateTab(AppTab.DISPATCH) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_dispatch")
+                    )
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickActionTile(
+                        label = "Material Calc",
+                        icon = Icons.Default.Calculate,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = { onNavigateTab(AppTab.MATERIAL_CALC) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_material_calc")
+                    )
+                    QuickActionTile(
+                        label = "Reports & Export",
+                        icon = Icons.Default.Assessment,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = { onNavigateTab(AppTab.REPORTS) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_reports")
+                    )
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickActionTile(
+                        label = "Settings & Admin",
+                        icon = Icons.Default.Settings,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = { onNavigateTab(AppTab.SETTINGS) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_settings")
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+
+            if (orders.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Recent Production Orders",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+                items(orders.take(4), key = { "${it.userId}:${it.id}" }) { order ->
+                    val recordedBy = formatRecordedByLabel(
+                        order.recordedByName, order.recordedByRole, order.recordedByUid, order.userId, usersById
+                    )
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${order.orderCode} • ${order.toyName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Ordered ${formatDate(order.orderDateMillis)} • Due ${formatDate(order.desiredDispatchDateMillis)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (recordedBy != null) {
+                                    Text(
+                                        text = recordedBy,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "${order.dispatchedQty}/${order.quantity}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (dispatches.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Recent Dispatches",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+                items(dispatches.take(3), key = { "${it.userId}:${it.id}" }) { dispatch ->
+                    val recordedBy = formatRecordedByLabel(
+                        dispatch.recordedByName, dispatch.recordedByRole, dispatch.recordedByUid, dispatch.userId, usersById
+                    )
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Verified,
+                                    contentDescription = null,
+                                    tint = SuccessGreen
+                                )
+                                Column {
+                                    Text(
+                                        text = "${dispatch.dispatchCode} -> ${dispatch.dispatchCity}",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = "By ${dispatch.dispatchedBy} • ${dispatch.bundleWeightKg} kg" +
+                                            (if (dispatch.courierCharges > 0.0) " • ${formatInr(dispatch.courierCharges)}" else "") +
+                                            " • ${formatDate(dispatch.dispatchDateMillis)}" +
+                                            (if (recordedBy != null) " • $recordedBy" else ""),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${dispatch.totalCompletedQty} pcs",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = SuccessGreen
+                            )
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+
+    rejectingCollection?.let { entry ->
+        var note by remember(entry.id) { mutableStateOf("") }
+        val focusManager = LocalFocusManager.current
+        AppFormDialog(
+            onDismissRequest = { rejectingCollection = null },
+            title = "Reject Submitted Payment",
+            confirmButton = {
+                Button(
+                    enabled = !isSubmitting,
+                    onClick = {
+                        onVerifyCollection(entry, false, note.ifBlank { "Not confirmed by Admin" }) {
+                            rejectingCollection = null
+                        }
+                    }
+                ) {
+                    Text("Reject")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { rejectingCollection = null }) { Text("Cancel") }
+            }
+        ) {
+            Text(
+                text = "Reject ${formatInr(entry.amount)} from ${entry.artisanName} (${entry.orderCode})?",
+                style = MaterialTheme.typography.bodySmall
+            )
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it.take(300) },
+                label = { Text("Reason / Note for Artisan") },
+                placeholder = { Text("e.g. Transaction ID not matched") },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                maxLines = 2,
+                modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
+            )
+        }
+    }
+}
+
+@Composable
+private fun KpiCard(
+    title: String,
+    value: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineMedium,
+                fontFamily = JetBrainsMonoFontFamily,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

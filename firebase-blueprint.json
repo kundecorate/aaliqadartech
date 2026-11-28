@@ -1,0 +1,345 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated foundation user profile and assigned RBAC role.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "displayName": { "type": "string", "description": "Full display name." },
+        "email": { "type": "string", "format": "email", "description": "Verified Google email address." },
+        "role": { "type": "string", "enum": ["ADMIN", "ORDER_MANAGER", "DISPATCHER"], "description": "Foundation RBAC role." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "ToyCategory": {
+      "title": "ToyCategory",
+      "description": "User-manageable crochet toy category.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner user ID." },
+        "name": { "type": "string", "description": "Category display name." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "name", "createdAt", "updatedAt"]
+    },
+    "MaterialItem": {
+      "title": "MaterialItem",
+      "description": "Yarn/craft material with colour code, weight in grams, unit rate, and calculated total.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner user ID." },
+        "colourName": { "type": "string", "description": "Yarn colour name." },
+        "colourCode": { "type": "string", "description": "Hex or yarn shade code." },
+        "gramsUsed": { "type": "number", "description": "Standard grams used." },
+        "amountPerGram": { "type": "number", "description": "Cost per gram in INR." },
+        "totalCost": { "type": "number", "description": "Calculated gramsUsed * amountPerGram." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "colourName", "colourCode", "gramsUsed", "amountPerGram", "totalCost", "createdAt", "updatedAt"]
+    },
+    "Toy": {
+      "title": "Toy",
+      "description": "Crochet toy master record with unique alphanumeric code, dimensions, category, and material breakdown.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner user ID." },
+        "toyName": { "type": "string", "description": "Crochet toy name." },
+        "toyCode": { "type": "string", "description": "Unique uppercase alphanumeric code matching ^[A-Z0-9]+$." },
+        "price": { "type": "number", "description": "Toy selling price in INR." },
+        "photoUri": { "type": "string", "description": "Optional local photo URI or reference." },
+        "height": { "type": "number", "description": "Toy height." },
+        "heightUnit": { "type": "string", "enum": ["cm", "in"], "description": "Height measurement unit." },
+        "width": { "type": "number", "description": "Toy width." },
+        "widthUnit": { "type": "string", "enum": ["cm", "in"], "description": "Width measurement unit." },
+        "categoryId": { "type": "string", "description": "Referenced category document ID." },
+        "categoryName": { "type": "string", "description": "Category display name." },
+        "materialsUsed": { "type": "array", "description": "Bounded list (<=30) of material breakdown entries." },
+        "totalMaterialCost": { "type": "number", "description": "Sum of selected material costs." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "toyName", "toyCode", "price", "height", "heightUnit", "width", "widthUnit", "categoryId", "categoryName", "materialsUsed", "totalMaterialCost", "createdAt", "updatedAt"]
+    },
+    "Artisan": {
+      "title": "Artisan",
+      "description": "Handmade crochet artisan profile with KYC, bank details, and backup contact.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner user ID." },
+        "photoUri": { "type": "string", "description": "Optional artisan photo URI." },
+        "artisanName": { "type": "string", "description": "Artisan full name." },
+        "mobileNo": { "type": "string", "description": "10-digit mobile number." },
+        "itsNo": { "type": "string", "description": "Foundation ITS identifier." },
+        "panNo": { "type": "string", "description": "PAN number matching ^[A-Z]{5}[0-9]{4}[A-Z]$." },
+        "accountHolderName": { "type": "string", "description": "Bank account holder name." },
+        "bankName": { "type": "string", "description": "Bank name." },
+        "accountNo": { "type": "string", "description": "Bank account number." },
+        "branch": { "type": "string", "description": "Bank branch name." },
+        "ifscCode": { "type": "string", "description": "IFSC code matching ^[A-Z]{4}0[A-Z0-9]{6}$." },
+        "backupContactName": { "type": "string", "description": "Backup contact person name." },
+        "backupContactNumber": { "type": "string", "description": "Backup contact 10-digit phone number." },
+        "artisanEmail": { "type": "string", "description": "Optional Google email of artisan." },
+        "activeLinkCode": { "type": "string", "description": "Active Child App pairing code." },
+        "active": { "type": "boolean", "description": "Whether the artisan is active and eligible for new order placements." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "artisanName", "mobileNo", "itsNo", "panNo", "accountHolderName", "bankName", "accountNo", "branch", "ifscCode", "backupContactName", "backupContactNumber", "createdAt", "updatedAt"]
+    },
+    "ToyOrder": {
+      "title": "ToyOrder",
+      "description": "Customer or foundation production order for a specific crochet toy.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner user ID." },
+        "orderCode": { "type": "string", "description": "Unique human-readable Order ID." },
+        "orderDateMillis": { "type": "integer", "description": "Order date in epoch milliseconds." },
+        "toyId": { "type": "string", "description": "Referenced Toy ID." },
+        "toyName": { "type": "string", "description": "Denormalized Toy Name." },
+        "toyCode": { "type": "string", "description": "Denormalized Toy Code." },
+        "categoryName": { "type": "string", "description": "Denormalized Category Name." },
+        "unitPrice": { "type": "number", "description": "Toy unit price at order time." },
+        "quantity": { "type": "integer", "description": "Total ordered quantity." },
+        "assignedQty": { "type": "integer", "description": "Total quantity placed with artisans." },
+        "dispatchedQty": { "type": "integer", "description": "Total quantity dispatched." },
+        "desiredDispatchDateMillis": { "type": "integer", "description": "Desired dispatch date in epoch milliseconds." },
+        "status": { "type": "string", "enum": ["PENDING", "PARTIALLY_ASSIGNED", "IN_PRODUCTION", "PARTIALLY_DISPATCHED", "DISPATCHED"], "description": "Order lifecycle status." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "orderCode", "orderDateMillis", "toyId", "toyName", "toyCode", "categoryName", "unitPrice", "quantity", "assignedQty", "dispatchedQty", "desiredDispatchDateMillis", "status", "createdAt", "updatedAt"]
+    },
+    "ArtisanAssignment": {
+      "title": "ArtisanAssignment",
+      "description": "Allocation of pending order quantity to an artisan with completion tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner user ID." },
+        "artisanOrderDateMillis": { "type": "integer", "description": "Assignment date in epoch milliseconds." },
+        "orderId": { "type": "string", "description": "Referenced Order ID." },
+        "orderCode": { "type": "string", "description": "Human-readable Order Code." },
+        "toyId": { "type": "string", "description": "Referenced Toy ID." },
+        "toyName": { "type": "string", "description": "Toy Name." },
+        "categoryName": { "type": "string", "description": "Category Name." },
+        "artisanId": { "type": "string", "description": "Referenced Artisan ID." },
+        "artisanName": { "type": "string", "description": "Artisan Name." },
+        "qtyAssigned": { "type": "integer", "description": "Quantity assigned to artisan." },
+        "completedQty": { "type": "integer", "description": "Quantity completed and dispatched so far." },
+        "unitMaterialCost": { "type": "number", "description": "Material cost per toy piece in INR." },
+        "assignedMaterialCost": { "type": "number", "description": "Total assigned material cost (unitMaterialCost * qtyAssigned)." },
+        "amountPaid": { "type": "number", "description": "Cumulative verified payment collected against this assignment." },
+        "desiredDispatchDateMillis": { "type": "integer", "description": "Derived or order-linked target dispatch date in epoch milliseconds." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "artisanOrderDateMillis", "orderId", "orderCode", "toyId", "toyName", "categoryName", "artisanId", "artisanName", "qtyAssigned", "completedQty", "createdAt", "updatedAt"]
+    },
+    "ArtisanPaymentCollection": {
+      "title": "ArtisanPaymentCollection",
+      "description": "Payment collection recorded by Mother Admin or submitted by Child Artisan for Admin Verification.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner user ID." },
+        "artisanId": { "type": "string", "description": "Referenced Artisan ID." },
+        "artisanName": { "type": "string", "description": "Artisan name." },
+        "assignmentId": { "type": "string", "description": "Referenced ArtisanAssignment ID." },
+        "orderId": { "type": "string", "description": "Referenced Order ID." },
+        "orderCode": { "type": "string", "description": "Human-readable Order Code." },
+        "toyName": { "type": "string", "description": "Toy name." },
+        "amount": { "type": "number", "description": "Amount collected in INR." },
+        "collectionDateMillis": { "type": "integer", "description": "Collection date in epoch milliseconds." },
+        "paymentMode": { "type": "string", "enum": ["CASH", "UPI", "BANK_TRANSFER", "CHEQUE"], "description": "Mode of collection." },
+        "remarks": { "type": "string", "description": "Optional payment notes." },
+        "verificationStatus": { "type": "string", "enum": ["VERIFIED", "PENDING_VERIFICATION", "REJECTED"], "description": "Admin verification state." },
+        "submittedByRole": { "type": "string", "enum": ["ADMIN", "ORDER_MANAGER", "DISPATCHER", "ARTISAN"], "description": "Submitter role." },
+        "submittedByUid": { "type": "string", "description": "UID of submitter." },
+        "verifiedByUid": { "type": "string", "description": "UID of verifying Admin." },
+        "verifiedAtMillis": { "type": "integer", "description": "Verification timestamp in epoch millis." },
+        "verificationNote": { "type": "string", "description": "Optional Admin verification or rejection note." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "artisanId", "artisanName", "assignmentId", "orderId", "orderCode", "toyName", "amount", "collectionDateMillis", "paymentMode", "remarks", "createdAt", "updatedAt"]
+    },
+    "ArtisanLinkCode": {
+      "title": "ArtisanLinkCode",
+      "description": "Pairing token generated on Mother App to link an Artisan Child Android device.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "motherUid": { "type": "string" },
+        "artisanId": { "type": "string" },
+        "artisanName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "motherUid", "artisanId", "artisanName", "active", "createdAt", "updatedAt"]
+    },
+    "ArtisanChildSession": {
+      "title": "ArtisanChildSession",
+      "description": "Paired Child device binding for an Artisan Google account.",
+      "type": "object",
+      "properties": {
+        "childUid": { "type": "string" },
+        "motherUid": { "type": "string" },
+        "artisanId": { "type": "string" },
+        "artisanName": { "type": "string" },
+        "linkCode": { "type": "string" },
+        "childEmail": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["childUid", "motherUid", "artisanId", "artisanName", "linkCode", "childEmail", "active", "createdAt", "updatedAt"]
+    },
+    "ArtisanProgressEvent": {
+      "title": "ArtisanProgressEvent",
+      "description": "Offline-capable production progress report pushed from Child App to Mother App.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "artisanId": { "type": "string" },
+        "artisanName": { "type": "string" },
+        "assignmentId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "orderCode": { "type": "string" },
+        "toyName": { "type": "string" },
+        "qtyCompletedDelta": { "type": "integer" },
+        "note": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING_REVIEW", "ACKNOWLEDGED", "DISMISSED"] },
+        "submittedByUid": { "type": "string" },
+        "reportedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "artisanId", "artisanName", "assignmentId", "orderId", "orderCode", "toyName", "qtyCompletedDelta", "note", "status", "submittedByUid", "reportedAtMillis", "createdAt", "updatedAt"]
+    },
+    "OrderDispatch": {
+      "title": "OrderDispatch",
+      "description": "Dispatch bundle header and artisan-order line items with local Mother-device photo/receipt.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner user ID." },
+        "dispatchCode": { "type": "string", "description": "Unique Dispatch reference code." },
+        "dispatchDateMillis": { "type": "integer", "description": "Dispatch date in epoch milliseconds." },
+        "dispatchCity": { "type": "string", "description": "Destination city." },
+        "dispatchedBy": { "type": "string", "description": "Name of dispatcher." },
+        "bundleWeightKg": { "type": "number", "description": "Bundle weight in kilograms." },
+        "courierCharges": { "type": "number", "description": "Courier shipping charges in INR." },
+        "bundlePhotoUri": { "type": "string", "description": "Optional Mother-device local bundle photo URI." },
+        "receiptUri": { "type": "string", "description": "Optional Mother-device local receipt PDF/image URI." },
+        "receiptName": { "type": "string", "description": "Optional receipt file display name." },
+        "items": { "type": "array", "description": "Bounded list (1..30) of dispatch grid entries." },
+        "totalCompletedQty": { "type": "integer", "description": "Sum of completedQty across items." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "dispatchCode", "dispatchDateMillis", "dispatchCity", "dispatchedBy", "bundleWeightKg", "items", "totalCompletedQty", "createdAt", "updatedAt"]
+    },
+    "DispatchReminder": {
+      "title": "DispatchReminder",
+      "description": "Automated dispatch reminder active from T-3 days up to and including dispatchDateMillis until dispatch is completed.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Mother workspace user ID." },
+        "artisanId": { "type": "string", "description": "Target artisan ID." },
+        "artisanName": { "type": "string", "description": "Target artisan display name." },
+        "assignmentId": { "type": "string", "description": "Linked ArtisanAssignment ID." },
+        "orderId": { "type": "string", "description": "Linked ToyOrder ID." },
+        "orderCode": { "type": "string", "description": "Human-readable Order Code." },
+        "toyName": { "type": "string", "description": "Toy Name." },
+        "pendingQty": { "type": "integer", "description": "Remaining quantity pending dispatch." },
+        "dispatchDateMillis": { "type": "integer", "description": "Target dispatch date start-of-day millis." },
+        "activeFromMillis": { "type": "integer", "description": "Reminder activation window start (3 days before dispatch)." },
+        "activeUntilMillis": { "type": "integer", "description": "Reminder activation window end (end of dispatch day)." },
+        "status": { "type": "string", "enum": ["ACTIVE", "COMPLETED", "CANCELLED"], "description": "Reminder status." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "artisanId", "artisanName", "assignmentId", "orderId", "orderCode", "toyName", "pendingQty", "dispatchDateMillis", "activeFromMillis", "activeUntilMillis", "status", "createdAt", "updatedAt"]
+    },
+    "MaterialCalculationRecord": {
+      "title": "MaterialCalculationRecord",
+      "description": "Saved BOM material calculation snapshot with toy quantity, cumulative material totals, divisors, and division results.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner user ID." },
+        "toyId": { "type": "string", "description": "Referenced Toy ID." },
+        "toyName": { "type": "string", "description": "Denormalized Toy Name." },
+        "toyCode": { "type": "string", "description": "Denormalized Toy Code." },
+        "categoryName": { "type": "string", "description": "Denormalized Category Name." },
+        "toyQuantity": { "type": "integer", "description": "Positive whole number of toys to produce." },
+        "items": { "type": "array", "description": "Bounded list (1..30) of calculated material line items with cumulative total, divisor, and result." },
+        "totalCumulativeGrams": { "type": "number", "description": "Sum of cumulative material requirements across BOM items." },
+        "calculatedAtMillis": { "type": "integer", "description": "Calculation timestamp in epoch milliseconds." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "toyId", "toyName", "toyCode", "categoryName", "toyQuantity", "items", "totalCumulativeGrams", "calculatedAtMillis", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/link_codes/{code}": {
+      "schema": { "$ref": "#/entities/ArtisanLinkCode" },
+      "description": "Mother-generated Child pairing codes."
+    },
+    "/artisan_sessions/{childUid}": {
+      "schema": { "$ref": "#/entities/ArtisanChildSession" },
+      "description": "Active Child Artisan device sessions mapped to Mother workspace."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Foundation user profile and RBAC role."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ToyCategory" },
+      "description": "User-manageable crochet toy categories."
+    },
+    "/users/{userId}/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/MaterialItem" },
+      "description": "Yarn and craft materials catalog."
+    },
+    "/users/{userId}/toys/{toyId}": {
+      "schema": { "$ref": "#/entities/Toy" },
+      "description": "Crochet Toy Master records."
+    },
+    "/users/{userId}/artisans/{artisanId}": {
+      "schema": { "$ref": "#/entities/Artisan" },
+      "description": "Artisan profiles with KYC and bank details."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/ToyOrder" },
+      "description": "Production orders for crochet toys."
+    },
+    "/users/{userId}/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/ArtisanAssignment" },
+      "description": "Order placements assigned to individual artisans."
+    },
+    "/users/{userId}/artisan_collections/{collectionId}": {
+      "schema": { "$ref": "#/entities/ArtisanPaymentCollection" },
+      "description": "Payment collections recorded against artisan assignments."
+    },
+    "/users/{userId}/artisan_progress_events/{eventId}": {
+      "schema": { "$ref": "#/entities/ArtisanProgressEvent" },
+      "description": "Production progress updates reported by linked Child devices."
+    },
+    "/users/{userId}/dispatches/{dispatchId}": {
+      "schema": { "$ref": "#/entities/OrderDispatch" },
+      "description": "Order dispatch bundles and completion records."
+    },
+    "/users/{userId}/dispatch_reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/DispatchReminder" },
+      "description": "Automated dispatch reminders synced from Mother orders to linked Artisans (read-only for Child Artisans)."
+    },
+    "/users/{userId}/material_calculations/{calculationId}": {
+      "schema": { "$ref": "#/entities/MaterialCalculationRecord" },
+      "description": "Saved BOM material calculation records with cumulative totals, divisors, results, and timestamp."
+    }
+  }
+}

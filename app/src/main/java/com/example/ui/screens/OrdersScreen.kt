@@ -1,0 +1,1252 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.AssignmentPlacementDraft
+import com.example.model.Artisan
+import com.example.model.ArtisanAssignment
+import com.example.model.ArtisanPaymentCollection
+import com.example.model.ArtisanScheduleConfig
+import com.example.model.DispatchCalendarEngine
+import com.example.model.OrderDispatch
+import com.example.model.OrderStatus
+import com.example.model.Toy
+import com.example.model.ToyOrder
+import com.example.model.UserRole
+import com.example.model.Validators
+import com.example.model.formatDate
+import com.example.model.startOfDayMillis
+import com.example.ui.components.AppFormDialog
+import com.example.ui.components.ConfirmationDialog
+import com.example.ui.components.DatePickerField
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.FormHeaderBanner
+import com.example.ui.components.FormSectionHeader
+import com.example.ui.components.RoleRestrictedBanner
+import com.example.ui.components.bringIntoViewOnIme
+import com.example.ui.components.formatRecordedByLabel
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.WarningAmber
+
+private enum class OrdersSubTab(val label: String) {
+    NEW_ORDER("New Order"),
+    PLACEMENT("Artisan Placement")
+}
+
+private data class PlacementRowState(
+    val key: Long,
+    val selectedArtisan: Artisan? = null,
+    val qtyText: String = ""
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OrdersScreen(
+    effectiveRole: UserRole,
+    toys: List<Toy>,
+    artisans: List<Artisan>,
+    orders: List<ToyOrder>,
+    assignments: List<ArtisanAssignment>,
+    dispatches: List<OrderDispatch> = emptyList(),
+    collections: List<ArtisanPaymentCollection> = emptyList(),
+    usersById: Map<String, com.example.model.UserProfile> = emptyMap(),
+    isSubmitting: Boolean,
+    defaultLeadTimeDays: Int = ArtisanScheduleConfig.DEFAULT_LEAD_TIME_DAYS,
+    onCreateOrder: (orderDateMillis: Long, toy: Toy, qty: Long, desiredDispatchMillis: Long, onDone: (String) -> Unit) -> Unit,
+    onUpdateOrder: (order: ToyOrder, onDone: () -> Unit) -> Unit = { _, onDone -> onDone() },
+    onDeleteOrder: (String) -> Unit,
+    onPlaceOrderToArtisans: (order: ToyOrder, artisanOrderDateMillis: Long, drafts: List<AssignmentPlacementDraft>, onDone: () -> Unit) -> Unit,
+    onDeleteAssignment: (String) -> Unit = {}
+) {
+    var subTab by remember { mutableStateOf(OrdersSubTab.NEW_ORDER) }
+    val canManage = effectiveRole.canManageOrders()
+    val canEditOrders = effectiveRole.canEditOrders()
+    val canDeleteOrders = effectiveRole.canDeleteOrders()
+    val canOverrideDispatched = effectiveRole.canOverrideDispatchedOrders()
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                OrdersSubTab.entries.forEachIndexed { idx, tab ->
+                    SegmentedButton(
+                        selected = subTab == tab,
+                        onClick = { subTab = tab },
+                        shape = SegmentedButtonDefaults.itemShape(idx, OrdersSubTab.entries.size),
+                        modifier = Modifier.testTag("orders_subtab_${tab.name.lowercase()}")
+                    ) {
+                        Text(tab.label)
+                    }
+                }
+            }
+
+            if (!canManage) {
+                RoleRestrictedBanner(requiredRoleText = "Admin or Order Manager")
+            }
+
+            when (subTab) {
+                OrdersSubTab.NEW_ORDER -> NewOrderTabContent(
+                    canManage = canManage,
+                    canEditOrders = canEditOrders,
+                    canDeleteOrders = canDeleteOrders,
+                    canOverrideDispatched = canOverrideDispatched,
+                    toys = toys,
+                    orders = orders,
+                    assignments = assignments,
+                    dispatches = dispatches,
+                    collections = collections,
+                    usersById = usersById,
+                    isSubmitting = isSubmitting,
+                    defaultLeadTimeDays = defaultLeadTimeDays,
+                    onCreateOrder = onCreateOrder,
+                    onUpdateOrder = onUpdateOrder,
+                    onDeleteOrder = onDeleteOrder
+                )
+
+                OrdersSubTab.PLACEMENT -> ArtisanPlacementTabContent(
+                    canManage = canManage,
+                    canDelete = canDeleteOrders,
+                    canOverrideDispatched = canOverrideDispatched,
+                    toys = toys,
+                    artisans = artisans,
+                    orders = orders,
+                    assignments = assignments,
+                    usersById = usersById,
+                    isSubmitting = isSubmitting,
+                    onPlaceOrderToArtisans = onPlaceOrderToArtisans,
+                    onDeleteAssignment = onDeleteAssignment
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NewOrderTabContent(
+    canManage: Boolean,
+    canEditOrders: Boolean,
+    canDeleteOrders: Boolean,
+    canOverrideDispatched: Boolean,
+    toys: List<Toy>,
+    orders: List<ToyOrder>,
+    assignments: List<ArtisanAssignment>,
+    dispatches: List<OrderDispatch>,
+    collections: List<ArtisanPaymentCollection>,
+    usersById: Map<String, com.example.model.UserProfile>,
+    isSubmitting: Boolean,
+    defaultLeadTimeDays: Int,
+    onCreateOrder: (Long, Toy, Long, Long, (String) -> Unit) -> Unit,
+    onUpdateOrder: (ToyOrder, () -> Unit) -> Unit,
+    onDeleteOrder: (String) -> Unit
+) {
+    val today = remember { startOfDayMillis(System.currentTimeMillis()) }
+    var orderDateMillis by remember { mutableStateOf(today) }
+    var desiredDispatchMillis by remember(defaultLeadTimeDays) {
+        mutableStateOf(DispatchCalendarEngine.addDaysStartOfDay(today, defaultLeadTimeDays))
+    }
+    var selectedToy by remember(toys) { mutableStateOf(toys.firstOrNull()) }
+    var toyExpanded by remember { mutableStateOf(false) }
+    var qtyText by remember { mutableStateOf("") }
+    var showValidation by remember { mutableStateOf(false) }
+    var showConfirm by remember { mutableStateOf(false) }
+    var editingOrder by remember { mutableStateOf<ToyOrder?>(null) }
+    var deletingOrder by remember { mutableStateOf<ToyOrder?>(null) }
+
+    val focusManager = LocalFocusManager.current
+    val toyErr = if (showValidation && selectedToy == null) "Select a toy from Toy Master" else null
+    val qtyErr = if (showValidation) Validators.validatePositiveInt(qtyText, "Quantity") else null
+    val dateErr = if (desiredDispatchMillis < orderDateMillis) "Dispatch date cannot be before Order date" else null
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (canManage) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        FormHeaderBanner(title = "Generate New Production Order")
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+
+                        DatePickerField(
+                            label = "Order Date *",
+                            selectedMillis = orderDateMillis,
+                            onDateSelected = { orderDateMillis = startOfDayMillis(it) }
+                        )
+
+                        ExposedDropdownMenuBox(
+                            expanded = toyExpanded,
+                            onExpandedChange = { toyExpanded = it }
+                        ) {
+                            OutlinedTextField(
+                                value = selectedToy?.let { "${it.toyName} (${it.toyCode})" } ?: "",
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Toy Name *") },
+                                isError = toyErr != null,
+                                supportingText = toyErr?.let { { Text(it) } },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = toyExpanded) },
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    .fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = toyExpanded,
+                                onDismissRequest = { toyExpanded = false }
+                            ) {
+                                toys.forEach { toy ->
+                                    DropdownMenuItem(
+                                        text = { Text("${toy.toyName} (${toy.toyCode}) • ${toy.categoryName}") },
+                                        onClick = {
+                                            selectedToy = toy
+                                            toyExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = qtyText,
+                            onValueChange = { qtyText = it.filter(Char::isDigit) },
+                            label = { Text("Order Quantity *") },
+                            placeholder = { Text("e.g. 25") },
+                            isError = qtyErr != null,
+                            supportingText = qtyErr?.let { { Text(it) } },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("order_qty_input")
+                        )
+
+                        DatePickerField(
+                            label = "Desired Dispatch Date *",
+                            selectedMillis = desiredDispatchMillis,
+                            onDateSelected = { desiredDispatchMillis = startOfDayMillis(it) },
+                            errorMessage = dateErr
+                        )
+
+                        Button(
+                            enabled = !isSubmitting,
+                            onClick = {
+                                showValidation = true
+                                val validQty = Validators.validatePositiveInt(qtyText, "Quantity") == null
+                                if (selectedToy != null && validQty && dateErr == null) {
+                                    showConfirm = true
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("generate_order_button")
+                        ) {
+                            Text("Generate New Order")
+                        }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Orders Ledger (${orders.size})", style = MaterialTheme.typography.titleMedium)
+                if (!canEditOrders || !canDeleteOrders || !canOverrideDispatched) {
+                    val ruleBannerText = if (!canEditOrders || !canDeleteOrders) {
+                        "Role Rule: Only Admin or Order Manager can edit or delete orders."
+                    } else {
+                        "Order Manager Rule: You can edit or delete non-dispatched orders to fix typing mistakes. Dispatched overrides require Admin."
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth().testTag("admin_order_rule_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = ruleBannerText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (orders.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    title = "No Orders Created Yet",
+                    subtitle = "Select a toy and quantity above to generate a tracked production order with a unique Order ID."
+                )
+            }
+        } else {
+            items(orders, key = { "${it.userId}:${it.id}" }) { order ->
+                val canEditThisOrder = canEditOrders && (order.statusEnum != OrderStatus.DISPATCHED || canOverrideDispatched)
+                val canDeleteThisOrder = canDeleteOrders && ((order.statusEnum != OrderStatus.DISPATCHED && order.dispatchedQty == 0L) || canOverrideDispatched)
+                val recordedBy = formatRecordedByLabel(
+                    order.recordedByName, order.recordedByRole, order.recordedByUid, order.userId, usersById
+                )
+                OrderCard(
+                    order = order,
+                    recordedByLabel = recordedBy,
+                    canEditOrders = canEditThisOrder,
+                    canDeleteOrders = canDeleteThisOrder,
+                    onEditOrder = { editingOrder = order },
+                    onDelete = { deletingOrder = order }
+                )
+            }
+        }
+    }
+
+    if (showConfirm && selectedToy != null) {
+        val qty = qtyText.toLongOrNull() ?: 0L
+        ConfirmationDialog(
+            title = "Confirm New Order",
+            message = "Generate order for $qty pcs of ${selectedToy!!.toyName} (${selectedToy!!.toyCode}) with dispatch by ${formatDate(desiredDispatchMillis)}?",
+            confirmLabel = "Generate",
+            onConfirm = {
+                showConfirm = false
+                onCreateOrder(orderDateMillis, selectedToy!!, qty, desiredDispatchMillis) {
+                    qtyText = ""
+                    showValidation = false
+                }
+            },
+            onDismiss = { showConfirm = false }
+        )
+    }
+
+    editingOrder?.let { targetOrder ->
+        val toyLocked = targetOrder.assignedQty > 0L || targetOrder.dispatchedQty > 0L
+        var updatedOrderDate by remember(targetOrder.id) { mutableStateOf(targetOrder.orderDateMillis) }
+        var updatedDispatchDate by remember(targetOrder.id) { mutableStateOf(targetOrder.desiredDispatchDateMillis) }
+        var updatedQtyText by remember(targetOrder.id) { mutableStateOf(targetOrder.quantity.toString()) }
+        val initialToy = remember(targetOrder.id, toys) {
+            toys.firstOrNull { it.id == targetOrder.toyId }
+        }
+        var selectedEditToy by remember(targetOrder.id) { mutableStateOf(initialToy) }
+        var editToyExpanded by remember { mutableStateOf(false) }
+
+        val effectiveToyId = if (toyLocked) targetOrder.toyId else (selectedEditToy?.id ?: targetOrder.toyId)
+        val editErr = Validators.validateAdminOrderEdit(
+            original = targetOrder,
+            newOrderDateMillis = updatedOrderDate,
+            newToyId = effectiveToyId,
+            newQuantityRaw = updatedQtyText,
+            newDesiredDispatchMillis = updatedDispatchDate
+        )
+        val parsedQty = updatedQtyText.trim().toLongOrNull() ?: targetOrder.quantity
+        val previewStatus = Validators.computeOrderStatus(
+            quantity = parsedQty.coerceAtLeast(1L),
+            assignedQty = targetOrder.assignedQty,
+            dispatchedQty = targetOrder.dispatchedQty
+        )
+        val editFocusManager = LocalFocusManager.current
+
+        AppFormDialog(
+            onDismissRequest = { editingOrder = null },
+            icon = { Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer) },
+            title = "Edit Order ${targetOrder.orderCode}",
+            confirmButton = {
+                Button(
+                    enabled = !isSubmitting && editErr == null,
+                    onClick = {
+                        val qtyVal = updatedQtyText.trim().toLongOrNull() ?: return@Button
+                        val chosenToy = if (!toyLocked) selectedEditToy else null
+                        val updatedOrder = targetOrder.copy(
+                            orderDateMillis = updatedOrderDate,
+                            toyId = chosenToy?.id ?: targetOrder.toyId,
+                            toyName = chosenToy?.toyName ?: targetOrder.toyName,
+                            toyCode = chosenToy?.toyCode ?: targetOrder.toyCode,
+                            categoryName = chosenToy?.categoryName ?: targetOrder.categoryName,
+                            unitPrice = chosenToy?.price ?: targetOrder.unitPrice,
+                            quantity = qtyVal,
+                            desiredDispatchDateMillis = updatedDispatchDate,
+                            status = Validators.computeOrderStatus(
+                                quantity = qtyVal,
+                                assignedQty = targetOrder.assignedQty,
+                                dispatchedQty = targetOrder.dispatchedQty
+                            ).name
+                        )
+                        onUpdateOrder(updatedOrder) {
+                            editingOrder = null
+                        }
+                    },
+                    modifier = Modifier.testTag("save_admin_order_edit_button")
+                ) {
+                    Text("Save Order")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingOrder = null }) {
+                    Text("Cancel")
+                }
+            }
+        ) {
+            if (targetOrder.statusEnum == OrderStatus.DISPATCHED) {
+                Surface(
+                    color = WarningAmber.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Admin Override: Editing a Dispatched order recalculates fulfillment status and syncs active artisan schedules.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            DatePickerField(
+                label = "Order Date *",
+                selectedMillis = updatedOrderDate,
+                onDateSelected = { updatedOrderDate = startOfDayMillis(it) }
+            )
+
+            ExposedDropdownMenuBox(
+                expanded = !toyLocked && editToyExpanded,
+                onExpandedChange = { if (!toyLocked) editToyExpanded = it }
+            ) {
+                OutlinedTextField(
+                    value = if (toyLocked) {
+                        "${targetOrder.toyName} (${targetOrder.toyCode})"
+                    } else {
+                        selectedEditToy?.let { "${it.toyName} (${it.toyCode})" }
+                            ?: "${targetOrder.toyName} (${targetOrder.toyCode})"
+                    },
+                    onValueChange = {},
+                    readOnly = true,
+                    enabled = !toyLocked,
+                    label = { Text("Toy *") },
+                    supportingText = if (toyLocked) {
+                        { Text("Toy locked: ${targetOrder.assignedQty} assigned / ${targetOrder.dispatchedQty} dispatched") }
+                    } else null,
+                    trailingIcon = {
+                        if (!toyLocked) {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = editToyExpanded)
+                        } else {
+                            Icon(Icons.Default.Lock, contentDescription = "Toy locked", modifier = Modifier.size(18.dp))
+                        }
+                    },
+                    modifier = Modifier
+                        .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                        .fillMaxWidth()
+                        .testTag("edit_order_toy_field")
+                )
+                if (!toyLocked) {
+                    ExposedDropdownMenu(
+                        expanded = editToyExpanded,
+                        onDismissRequest = { editToyExpanded = false }
+                    ) {
+                        toys.forEach { toy ->
+                            DropdownMenuItem(
+                                text = { Text("${toy.toyName} (${toy.toyCode}) • ${toy.categoryName}") },
+                                onClick = {
+                                    selectedEditToy = toy
+                                    editToyExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = updatedQtyText,
+                onValueChange = { updatedQtyText = it.filter(Char::isDigit) },
+                label = { Text("Order Quantity *") },
+                isError = editErr != null && editErr.contains("Quantity", ignoreCase = true),
+                supportingText = {
+                    val minAllowed = maxOf(1L, targetOrder.assignedQty, targetOrder.dispatchedQty)
+                    Text("Minimum allowed: $minAllowed (Assigned: ${targetOrder.assignedQty}, Dispatched: ${targetOrder.dispatchedQty})")
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { editFocusManager.clearFocus() }),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewOnIme()
+                    .testTag("edit_order_qty_input")
+            )
+
+            DatePickerField(
+                label = "Desired Dispatch Date *",
+                selectedMillis = updatedDispatchDate,
+                onDateSelected = { updatedDispatchDate = startOfDayMillis(it) },
+                errorMessage = if (editErr != null && editErr.contains("dispatch date", ignoreCase = true)) editErr else null
+            )
+
+            if (editErr != null && !editErr.contains("dispatch date", ignoreCase = true)) {
+                Text(
+                    text = editErr,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Resulting Status: ${previewStatus.label} • Updates artisan calendars & 3-day reminders",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
+    }
+
+    deletingOrder?.let { order ->
+        val impact = remember(order.id, assignments, dispatches, collections) {
+            Validators.evaluateAdminOrderDeleteImpact(order, assignments, dispatches, collections)
+        }
+        var confirmForceDelete by remember(order.id) { mutableStateOf(false) }
+        val canProceedDelete = !impact.requiresForceOverride || confirmForceDelete
+
+        AppFormDialog(
+            onDismissRequest = { deletingOrder = null },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = "Delete Order ${order.orderCode}",
+            confirmButton = {
+                Button(
+                    enabled = !isSubmitting && canProceedDelete,
+                    onClick = {
+                        onDeleteOrder(order.id)
+                        deletingOrder = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_admin_delete_order_button")
+                ) {
+                    Text(if (impact.requiresForceOverride) "Force Delete Order" else "Delete Order")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingOrder = null }) {
+                    Text("Cancel")
+                }
+            }
+        ) {
+            Text(
+                text = "Delete ${order.orderCode} (${order.toyName} • ${order.quantity} pcs)?",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Cascade Cleanup:\n" +
+                        "• Linked Artisan Placements: ${impact.assignmentsCount}\n" +
+                        "• Active Dispatch Reminders & Progress Logs: removed\n" +
+                        "• Recorded Dispatches referencing order: ${impact.dispatchesCount}\n" +
+                        "• Artisan Payment Collections referencing order: ${impact.collectionsCount}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+
+            if (impact.requiresForceOverride) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Admin Safeguard: This order already has recorded dispatches (${order.dispatchedQty} pcs) or payment collections. Historical dispatch & payment records remain for audit.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = confirmForceDelete,
+                                onCheckedChange = { confirmForceDelete = it },
+                                modifier = Modifier.testTag("confirm_force_delete_checkbox")
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "I understand — delete order & linked assignments",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderCard(
+    order: ToyOrder,
+    recordedByLabel: String?,
+    canEditOrders: Boolean,
+    canDeleteOrders: Boolean,
+    onEditOrder: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val statusColor = when (order.statusEnum) {
+        OrderStatus.DISPATCHED -> SuccessGreen
+        OrderStatus.PARTIALLY_DISPATCHED, OrderStatus.IN_PRODUCTION -> MaterialTheme.colorScheme.primary
+        OrderStatus.PARTIALLY_ASSIGNED -> WarningAmber
+        OrderStatus.PENDING -> MaterialTheme.colorScheme.secondary
+    }
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = order.orderCode,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text("${order.toyName} (${order.toyCode})", style = MaterialTheme.typography.titleMedium)
+                }
+                Surface(
+                    color = statusColor.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = order.statusEnum.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                if (canEditOrders) {
+                    IconButton(
+                        onClick = onEditOrder,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("edit_order_${order.id}")
+                    ) {
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = "Edit order ${order.orderCode}",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                if (canDeleteOrders) {
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("delete_order_${order.id}")
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete order ${order.orderCode}", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    OrderSummaryRow(label = "Ordered", value = "${order.quantity} pcs")
+                    OrderSummaryRow(label = "Assigned", value = "${order.assignedQty} pcs")
+                    OrderSummaryRow(label = "Pending Assign", value = "${order.pendingToAssignQty} pcs")
+                    OrderSummaryRow(label = "Dispatched", value = "${order.dispatchedQty} pcs")
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Order Date: ${formatDate(order.orderDateMillis)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Desired Dispatch: ${formatDate(order.desiredDispatchDateMillis)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (recordedByLabel != null) {
+                Text(
+                    text = recordedByLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderSummaryRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArtisanPlacementTabContent(
+    canManage: Boolean,
+    canDelete: Boolean,
+    canOverrideDispatched: Boolean,
+    toys: List<Toy>,
+    artisans: List<Artisan>,
+    orders: List<ToyOrder>,
+    assignments: List<ArtisanAssignment>,
+    usersById: Map<String, com.example.model.UserProfile>,
+    isSubmitting: Boolean,
+    onPlaceOrderToArtisans: (ToyOrder, Long, List<AssignmentPlacementDraft>, () -> Unit) -> Unit,
+    onDeleteAssignment: (String) -> Unit
+) {
+    val today = remember { startOfDayMillis(System.currentTimeMillis()) }
+    var artisanOrderDateMillis by remember { mutableStateOf(today) }
+    var selectedToy by remember(toys) { mutableStateOf(toys.firstOrNull()) }
+    var toyExpanded by remember { mutableStateOf(false) }
+
+    val pendingOrdersForToy = remember(orders, selectedToy) {
+        orders.filter { it.toyId == selectedToy?.id && it.pendingToAssignQty > 0L }
+    }
+    var selectedOrder by remember(pendingOrdersForToy) {
+        mutableStateOf(pendingOrdersForToy.firstOrNull())
+    }
+    var orderExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingOrdersForToy) {
+        if (selectedOrder == null || pendingOrdersForToy.none { it.id == selectedOrder?.id }) {
+            selectedOrder = pendingOrdersForToy.firstOrNull()
+        }
+    }
+
+    val activeArtisans = remember(artisans) { artisans.filter { it.active } }
+
+    var rowSeed by remember { mutableStateOf(1L) }
+    val gridRows = remember {
+        mutableStateListOf(PlacementRowState(key = 0L, selectedArtisan = activeArtisans.firstOrNull(), qtyText = ""))
+    }
+    LaunchedEffect(activeArtisans) {
+        val activeIds = activeArtisans.map { it.id }.toSet()
+        for (i in gridRows.indices) {
+            val current = gridRows[i].selectedArtisan
+            if (current != null && current.id !in activeIds) {
+                gridRows[i] = gridRows[i].copy(selectedArtisan = activeArtisans.firstOrNull())
+            } else if (current == null && activeArtisans.isNotEmpty()) {
+                gridRows[i] = gridRows[i].copy(selectedArtisan = activeArtisans.firstOrNull())
+            }
+        }
+    }
+    var showValidation by remember { mutableStateOf(false) }
+    var showConfirm by remember { mutableStateOf(false) }
+    var deletingAssignment by remember { mutableStateOf<ArtisanAssignment?>(null) }
+
+    val focusManager = LocalFocusManager.current
+    val pendingQty = selectedOrder?.pendingToAssignQty ?: 0L
+    val totalGridQty = gridRows.sumOf { it.qtyText.toLongOrNull() ?: 0L }
+    val exceedsPending = selectedOrder != null && totalGridQty > pendingQty
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (canManage) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        FormHeaderBanner(title = "Place Order to Artisans")
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+
+                        DatePickerField(
+                            label = "Artisan Order Date *",
+                            selectedMillis = artisanOrderDateMillis,
+                            onDateSelected = { artisanOrderDateMillis = startOfDayMillis(it) }
+                        )
+
+                        ExposedDropdownMenuBox(
+                            expanded = toyExpanded,
+                            onExpandedChange = { toyExpanded = it }
+                        ) {
+                            OutlinedTextField(
+                                value = selectedToy?.let { "${it.toyName} (${it.toyCode})" } ?: "",
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Toy Selected *") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = toyExpanded) },
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    .fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = toyExpanded,
+                                onDismissRequest = { toyExpanded = false }
+                            ) {
+                                toys.forEach { toy ->
+                                    val toyPending = orders.filter { it.toyId == toy.id }.sumOf { it.pendingToAssignQty }
+                                    DropdownMenuItem(
+                                        text = { Text("${toy.toyName} (${toy.toyCode}) • Pending: $toyPending") },
+                                        onClick = {
+                                            selectedToy = toy
+                                            toyExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        ExposedDropdownMenuBox(
+                            expanded = orderExpanded,
+                            onExpandedChange = { orderExpanded = it }
+                        ) {
+                            OutlinedTextField(
+                                value = selectedOrder?.let {
+                                    "${it.orderCode} • Pending Qty: ${it.pendingToAssignQty} of ${it.quantity}"
+                                } ?: "No pending orders for this toy",
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Pending Order *") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = orderExpanded) },
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    .fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = orderExpanded,
+                                onDismissRequest = { orderExpanded = false }
+                            ) {
+                                pendingOrdersForToy.forEach { ord ->
+                                    DropdownMenuItem(
+                                        text = { Text("${ord.orderCode} • Pending: ${ord.pendingToAssignQty} (Due ${formatDate(ord.desiredDispatchDateMillis)})") },
+                                        onClick = {
+                                            selectedOrder = ord
+                                            orderExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FormSectionHeader(
+                                title = "Artisan Assignment Grid",
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                enabled = activeArtisans.isNotEmpty(),
+                                onClick = {
+                                    gridRows.add(PlacementRowState(key = rowSeed++, selectedArtisan = activeArtisans.firstOrNull()))
+                                },
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).testTag("add_artisan_row_button")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null)
+                                Text("Add Artisan")
+                            }
+                        }
+
+                        if (activeArtisans.isEmpty()) {
+                            Surface(
+                                color = WarningAmber.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "No active artisans available. Mark an artisan Active in the Artisans tab to assign orders.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = WarningAmber,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+
+                        gridRows.forEachIndexed { index, row ->
+                            var artExpanded by remember(row.key) { mutableStateOf(false) }
+                            val qtyVal = row.qtyText.toLongOrNull() ?: 0L
+                            val rowErr = if (showValidation) {
+                                when {
+                                    row.selectedArtisan == null -> "Select artisan"
+                                    qtyVal <= 0L -> "Qty > 0"
+                                    else -> null
+                                }
+                            } else null
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                ExposedDropdownMenuBox(
+                                    expanded = artExpanded,
+                                    onExpandedChange = { artExpanded = it },
+                                    modifier = Modifier.weight(1.4f)
+                                ) {
+                                    OutlinedTextField(
+                                        value = row.selectedArtisan?.artisanName ?: "",
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("Artisan") },
+                                        isError = rowErr != null && row.selectedArtisan == null,
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = artExpanded) },
+                                        modifier = Modifier
+                                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                            .fillMaxWidth()
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = artExpanded,
+                                        onDismissRequest = { artExpanded = false }
+                                    ) {
+                                        activeArtisans.forEach { artisan ->
+                                            DropdownMenuItem(
+                                                text = { Text("${artisan.artisanName} (${artisan.mobileNo})") },
+                                                onClick = {
+                                                    gridRows[index] = row.copy(selectedArtisan = artisan)
+                                                    artExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = row.qtyText,
+                                    onValueChange = { input ->
+                                        gridRows[index] = row.copy(qtyText = input.filter(Char::isDigit))
+                                    },
+                                    label = { Text("Qty") },
+                                    placeholder = { Text("e.g. 10") },
+                                    isError = rowErr != null || exceedsPending,
+                                    supportingText = rowErr?.let { { Text(it) } },
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Number,
+                                        imeAction = if (index < gridRows.lastIndex) ImeAction.Next else ImeAction.Done
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onNext = { focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down) },
+                                        onDone = { focusManager.clearFocus() }
+                                    ),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(0.8f).bringIntoViewOnIme()
+                                )
+
+                                if (gridRows.size > 1) {
+                                    IconButton(
+                                        onClick = { gridRows.removeAt(index) },
+                                        modifier = Modifier.padding(top = 6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.RemoveCircleOutline,
+                                            contentDescription = "Remove artisan row",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            color = if (exceedsPending) MaterialTheme.colorScheme.errorContainer
+                            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (exceedsPending) {
+                                    "Total assigned ($totalGridQty) exceeds pending order qty ($pendingQty)!"
+                                } else {
+                                    "Total Assigning: $totalGridQty / Pending Available: $pendingQty"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (exceedsPending) MaterialTheme.colorScheme.onErrorContainer
+                                else MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+
+                        Button(
+                            enabled = !isSubmitting && selectedOrder != null && !exceedsPending && totalGridQty > 0L,
+                            onClick = {
+                                showValidation = true
+                                val validRows = gridRows.all {
+                                    it.selectedArtisan != null && (it.qtyText.toLongOrNull() ?: 0L) > 0L
+                                }
+                                if (selectedOrder != null && validRows && !exceedsPending && totalGridQty > 0L) {
+                                    showConfirm = true
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("submit_placement_button")
+                        ) {
+                            Text("Confirm Artisan Placement")
+                        }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("Active Artisan Assignments (${assignments.size})", style = MaterialTheme.typography.titleMedium)
+        }
+
+        if (assignments.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    title = "No Artisan Placements Yet",
+                    subtitle = "Assign pending order quantities to artisans above to start crochet production."
+                )
+            }
+        } else {
+            items(assignments, key = { "${it.userId}:${it.id}" }) { assignment ->
+                val recordedBy = formatRecordedByLabel(
+                    assignment.recordedByName, assignment.recordedByRole, assignment.recordedByUid, assignment.userId, usersById
+                )
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(assignment.artisanName, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "${assignment.orderCode} • ${assignment.toyName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Assigned: ${formatDate(assignment.artisanOrderDateMillis)}" +
+                                    (if (recordedBy != null) " • $recordedBy" else ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "Bal: ${assignment.pendingBalanceQty} / ${assignment.qtyAssigned}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = if (assignment.pendingBalanceQty > 0L) WarningAmber else SuccessGreen
+                            )
+                            Text(
+                                text = "Completed: ${assignment.completedQty}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (canDelete && (assignment.completedQty == 0L || canOverrideDispatched)) {
+                            IconButton(
+                                onClick = { deletingAssignment = assignment },
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("delete_assignment_${assignment.id}")
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Delete assignment ${assignment.orderCode}",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    deletingAssignment?.let { asg ->
+        ConfirmationDialog(
+            title = "Delete Artisan Placement",
+            message = "Remove placement of ${asg.qtyAssigned} pcs (${asg.orderCode}) for ${asg.artisanName}?",
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onConfirm = {
+                onDeleteAssignment(asg.id)
+                deletingAssignment = null
+            },
+            onDismiss = { deletingAssignment = null }
+        )
+    }
+
+    if (showConfirm && selectedOrder != null) {
+        val unitMaterialCost = toys.firstOrNull { it.id == selectedOrder!!.toyId }?.totalMaterialCost ?: 0.0
+        val drafts = gridRows.mapNotNull { row ->
+            val art = row.selectedArtisan ?: return@mapNotNull null
+            val q = row.qtyText.toLongOrNull() ?: return@mapNotNull null
+            if (q > 0L) AssignmentPlacementDraft(art, q, unitMaterialCost) else null
+        }
+        ConfirmationDialog(
+            title = "Confirm Order Placement",
+            message = "Assign ${drafts.sumOf { it.qtyAssigned }} pcs of ${selectedOrder!!.orderCode} across ${drafts.size} artisan(s)?",
+            confirmLabel = "Assign",
+            onConfirm = {
+                showConfirm = false
+                onPlaceOrderToArtisans(selectedOrder!!, artisanOrderDateMillis, drafts) {
+                    gridRows.clear()
+                    gridRows.add(PlacementRowState(key = rowSeed++, selectedArtisan = activeArtisans.firstOrNull()))
+                    showValidation = false
+                }
+            },
+            onDismiss = { showConfirm = false }
+        )
+    }
+}

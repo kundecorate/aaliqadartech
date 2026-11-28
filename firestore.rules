@@ -1,0 +1,749 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isNum(val) { return val is int || val is float; }
+    function isValidTimestamp(ts) { return ts is timestamp && ts <= request.time; }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email == 'kundecorate@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function hasProfile() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isUserProfileAdmin() {
+      return hasProfile() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))) ||
+        isUserProfileAdmin();
+    }
+
+    function isDispatcherRole() {
+      return hasProfile() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'DISPATCHER';
+    }
+
+    function hasChildSession(motherUid) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/artisan_sessions/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/artisan_sessions/$(request.auth.uid)).data.active == true &&
+        get(/databases/$(database)/documents/artisan_sessions/$(request.auth.uid)).data.motherUid == motherUid;
+    }
+
+    function isActiveChildDevice() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/artisan_sessions/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/artisan_sessions/$(request.auth.uid)).data.active == true;
+    }
+
+    function workspaceConfigExists() {
+      return exists(/databases/$(database)/documents/app_config/workspace);
+    }
+
+    function workspaceOwnerUid() {
+      return workspaceConfigExists()
+        ? get(/databases/$(database)/documents/app_config/workspace).data.ownerUid
+        : '';
+    }
+
+    function isActiveWorkspace(userId) {
+      return workspaceConfigExists() && workspaceOwnerUid() == userId;
+    }
+
+    function isMotherTeamMember() {
+      return hasProfile() &&
+        !isActiveChildDevice() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['ADMIN', 'ORDER_MANAGER', 'DISPATCHER'];
+    }
+
+    function isTeamWorkspaceAccess(userId) {
+      return isOwner(userId) || isAdmin() || (isMotherTeamMember() && isActiveWorkspace(userId));
+    }
+
+    function isLinkedChildArtisan(motherUid, artisanId) {
+      return hasChildSession(motherUid) &&
+        get(/databases/$(database)/documents/artisan_sessions/$(request.auth.uid)).data.artisanId == artisanId;
+    }
+
+    function isValidAuditMetadata(data) {
+      return (!('recordedByUid' in data) || (data.recordedByUid is string && data.recordedByUid.size() <= 128)) &&
+        (!('recordedByName' in data) || (data.recordedByName is string && data.recordedByName.size() <= 100)) &&
+        (!('recordedByRole' in data) || data.recordedByRole in ['ADMIN', 'ORDER_MANAGER', 'DISPATCHER', 'ARTISAN']);
+    }
+
+    // --- Validation Helpers (Anti-Update-Gap) ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+        data.role in ['ADMIN', 'ORDER_MANAGER', 'DISPATCHER'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCategory(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        isValidAuditMetadata(data) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMaterial(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.colourName is string && data.colourName.size() >= 1 && data.colourName.size() <= 80 &&
+        data.colourCode is string && data.colourCode.size() >= 1 && data.colourCode.size() <= 30 &&
+        isNum(data.gramsUsed) && data.gramsUsed > 0 &&
+        isNum(data.amountPerGram) && data.amountPerGram >= 0 &&
+        isNum(data.totalCost) && data.totalCost >= 0 &&
+        isValidAuditMetadata(data) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidToy(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.toyName is string && data.toyName.size() >= 1 && data.toyName.size() <= 100 &&
+        data.toyCode is string && data.toyCode.size() >= 1 && data.toyCode.size() <= 30 &&
+        data.toyCode.matches('^[A-Z0-9]+$') &&
+        isNum(data.price) && data.price > 0 &&
+        (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 500)) &&
+        isNum(data.height) && data.height > 0 &&
+        data.heightUnit in ['cm', 'in'] &&
+        isNum(data.width) && data.width > 0 &&
+        data.widthUnit in ['cm', 'in'] &&
+        data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 128 &&
+        data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 60 &&
+        data.materialsUsed is list && data.materialsUsed.size() <= 30 &&
+        (data.materialsUsed.size() == 0 || data.materialsUsed[0] is map) &&
+        isNum(data.totalMaterialCost) && data.totalMaterialCost >= 0 &&
+        isValidAuditMetadata(data) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidArtisan(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 500)) &&
+        data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 100 &&
+        data.mobileNo is string && data.mobileNo.matches('^[0-9]{10}$') &&
+        data.itsNo is string && data.itsNo.size() >= 1 && data.itsNo.size() <= 40 &&
+        data.panNo is string && data.panNo.matches('^[A-Z]{5}[0-9]{4}[A-Z]$') &&
+        data.accountHolderName is string && data.accountHolderName.size() >= 1 && data.accountHolderName.size() <= 100 &&
+        data.bankName is string && data.bankName.size() >= 1 && data.bankName.size() <= 100 &&
+        data.accountNo is string && data.accountNo.size() >= 6 && data.accountNo.size() <= 24 &&
+        data.branch is string && data.branch.size() >= 1 && data.branch.size() <= 100 &&
+        data.ifscCode is string && data.ifscCode.matches('^[A-Z]{4}0[A-Z0-9]{6}$') &&
+        data.backupContactName is string && data.backupContactName.size() >= 1 && data.backupContactName.size() <= 100 &&
+        data.backupContactNumber is string && data.backupContactNumber.matches('^[0-9]{10}$') &&
+        (!('artisanEmail' in data) || (data.artisanEmail is string && data.artisanEmail.size() <= 150)) &&
+        (!('activeLinkCode' in data) || (data.activeLinkCode is string && data.activeLinkCode.size() <= 24)) &&
+        (!('active' in data) || data.active is bool) &&
+        isValidAuditMetadata(data) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOrder(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.orderCode is string && data.orderCode.size() >= 1 && data.orderCode.size() <= 40 &&
+        data.orderDateMillis is int && data.orderDateMillis > 0 &&
+        data.toyId is string && data.toyId.size() >= 1 && data.toyId.size() <= 128 &&
+        data.toyName is string && data.toyName.size() >= 1 && data.toyName.size() <= 100 &&
+        data.toyCode is string && data.toyCode.size() >= 1 && data.toyCode.size() <= 30 &&
+        data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 60 &&
+        isNum(data.unitPrice) && data.unitPrice >= 0 &&
+        data.quantity is int && data.quantity > 0 &&
+        data.assignedQty is int && data.assignedQty >= 0 && data.assignedQty <= data.quantity &&
+        data.dispatchedQty is int && data.dispatchedQty >= 0 && data.dispatchedQty <= data.quantity &&
+        data.desiredDispatchDateMillis is int && data.desiredDispatchDateMillis >= data.orderDateMillis &&
+        data.status in ['PENDING', 'PARTIALLY_ASSIGNED', 'IN_PRODUCTION', 'PARTIALLY_DISPATCHED', 'DISPATCHED'] &&
+        isValidAuditMetadata(data) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAssignment(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.artisanOrderDateMillis is int && data.artisanOrderDateMillis > 0 &&
+        data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
+        data.orderCode is string && data.orderCode.size() >= 1 && data.orderCode.size() <= 40 &&
+        data.toyId is string && data.toyId.size() >= 1 && data.toyId.size() <= 128 &&
+        data.toyName is string && data.toyName.size() >= 1 && data.toyName.size() <= 100 &&
+        data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 60 &&
+        data.artisanId is string && data.artisanId.size() >= 1 && data.artisanId.size() <= 128 &&
+        data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 100 &&
+        data.qtyAssigned is int && data.qtyAssigned > 0 &&
+        data.completedQty is int && data.completedQty >= 0 && data.completedQty <= data.qtyAssigned &&
+        (!('unitMaterialCost' in data) || (isNum(data.unitMaterialCost) && data.unitMaterialCost >= 0)) &&
+        (!('assignedMaterialCost' in data) || (isNum(data.assignedMaterialCost) && data.assignedMaterialCost >= 0)) &&
+        (!('amountPaid' in data) || (isNum(data.amountPaid) && data.amountPaid >= 0)) &&
+        (!('desiredDispatchDateMillis' in data) || (data.desiredDispatchDateMillis is int && data.desiredDispatchDateMillis >= 0)) &&
+        isValidAuditMetadata(data) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDispatchReminder(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.artisanId is string && data.artisanId.size() >= 1 && data.artisanId.size() <= 128 &&
+        data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 100 &&
+        data.assignmentId is string && data.assignmentId.size() >= 1 && data.assignmentId.size() <= 128 &&
+        data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
+        data.orderCode is string && data.orderCode.size() >= 1 && data.orderCode.size() <= 40 &&
+        data.toyName is string && data.toyName.size() >= 1 && data.toyName.size() <= 100 &&
+        data.pendingQty is int && data.pendingQty > 0 &&
+        data.dispatchDateMillis is int && data.dispatchDateMillis > 0 &&
+        data.activeFromMillis is int && data.activeFromMillis > 0 &&
+        data.activeUntilMillis is int && data.activeUntilMillis >= data.activeFromMillis &&
+        data.status in ['ACTIVE', 'COMPLETED', 'CANCELLED'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidArtisanCollection(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.artisanId is string && data.artisanId.size() >= 1 && data.artisanId.size() <= 128 &&
+        data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 100 &&
+        data.assignmentId is string && data.assignmentId.size() >= 1 && data.assignmentId.size() <= 128 &&
+        data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
+        data.orderCode is string && data.orderCode.size() >= 1 && data.orderCode.size() <= 40 &&
+        data.toyName is string && data.toyName.size() >= 1 && data.toyName.size() <= 100 &&
+        isNum(data.amount) && data.amount > 0 &&
+        data.collectionDateMillis is int && data.collectionDateMillis > 0 &&
+        data.paymentMode in ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE'] &&
+        data.remarks is string && data.remarks.size() <= 300 &&
+        (!('verificationStatus' in data) || data.verificationStatus in ['VERIFIED', 'PENDING_VERIFICATION', 'REJECTED']) &&
+        (!('submittedByRole' in data) || data.submittedByRole in ['ADMIN', 'ORDER_MANAGER', 'DISPATCHER', 'ARTISAN']) &&
+        (!('submittedByUid' in data) || (data.submittedByUid is string && data.submittedByUid.size() <= 128)) &&
+        (!('verifiedByUid' in data) || (data.verifiedByUid is string && data.verifiedByUid.size() <= 128)) &&
+        (!('verifiedAtMillis' in data) || (data.verifiedAtMillis is int && data.verifiedAtMillis >= 0)) &&
+        (!('verificationNote' in data) || (data.verificationNote is string && data.verificationNote.size() <= 300)) &&
+        isValidAuditMetadata(data) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLinkCode(data) {
+      return data.code is string && data.code.matches('^CC[A-Z0-9]{6,10}$') &&
+        data.motherUid is string && data.motherUid.size() >= 1 && data.motherUid.size() <= 128 &&
+        data.artisanId is string && data.artisanId.size() >= 1 && data.artisanId.size() <= 128 &&
+        data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 100 &&
+        data.active is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidArtisanSession(data) {
+      return data.childUid is string && data.childUid.size() >= 1 && data.childUid.size() <= 128 &&
+        data.motherUid is string && data.motherUid.size() >= 1 && data.motherUid.size() <= 128 &&
+        data.artisanId is string && data.artisanId.size() >= 1 && data.artisanId.size() <= 128 &&
+        data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 100 &&
+        data.linkCode is string && data.linkCode.matches('^CC[A-Z0-9]{6,10}$') &&
+        data.childEmail is string && data.childEmail.size() <= 150 &&
+        data.active is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProgressEvent(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.artisanId is string && data.artisanId.size() >= 1 && data.artisanId.size() <= 128 &&
+        data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 100 &&
+        data.assignmentId is string && data.assignmentId.size() >= 1 && data.assignmentId.size() <= 128 &&
+        data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
+        data.orderCode is string && data.orderCode.size() >= 1 && data.orderCode.size() <= 40 &&
+        data.toyName is string && data.toyName.size() >= 1 && data.toyName.size() <= 100 &&
+        data.qtyCompletedDelta is int && data.qtyCompletedDelta > 0 &&
+        data.note is string && data.note.size() <= 300 &&
+        data.status in ['PENDING_REVIEW', 'ACKNOWLEDGED', 'DISMISSED'] &&
+        data.submittedByUid is string && data.submittedByUid.size() >= 1 && data.submittedByUid.size() <= 128 &&
+        data.reportedAtMillis is int && data.reportedAtMillis > 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDispatch(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.dispatchCode is string && data.dispatchCode.size() >= 1 && data.dispatchCode.size() <= 40 &&
+        data.dispatchDateMillis is int && data.dispatchDateMillis > 0 &&
+        data.dispatchCity is string && data.dispatchCity.size() >= 1 && data.dispatchCity.size() <= 80 &&
+        data.dispatchedBy is string && data.dispatchedBy.size() >= 1 && data.dispatchedBy.size() <= 100 &&
+        isNum(data.bundleWeightKg) && data.bundleWeightKg > 0 &&
+        (!('courierCharges' in data) || (isNum(data.courierCharges) && data.courierCharges >= 0)) &&
+        (!('bundlePhotoUri' in data) || (data.bundlePhotoUri is string && data.bundlePhotoUri.size() <= 500)) &&
+        (!('receiptUri' in data) || (data.receiptUri is string && data.receiptUri.size() <= 500)) &&
+        (!('receiptName' in data) || (data.receiptName is string && data.receiptName.size() <= 120)) &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 30 &&
+        data.items[0] is map &&
+        data.totalCompletedQty is int && data.totalCompletedQty > 0 &&
+        isValidAuditMetadata(data) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMaterialCalculation(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.toyId is string && data.toyId.size() >= 1 && data.toyId.size() <= 128 &&
+        data.toyName is string && data.toyName.size() >= 1 && data.toyName.size() <= 100 &&
+        data.toyCode is string && data.toyCode.size() >= 1 && data.toyCode.size() <= 30 &&
+        data.categoryName is string && data.categoryName.size() <= 60 &&
+        data.toyQuantity is int && data.toyQuantity > 0 &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 30 &&
+        data.items[0] is map &&
+        isNum(data.totalCumulativeGrams) && data.totalCumulativeGrams >= 0 &&
+        data.calculatedAtMillis is int && data.calculatedAtMillis > 0 &&
+        isValidAuditMetadata(data) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Shared Foundation Workspace Pointer ---
+    match /app_config/workspace {
+      allow get: if isSignedIn() && (hasProfile() || isAdmin());
+      allow list: if false;
+      allow create, update: if isSignedIn() &&
+        isAdmin() &&
+        incoming().keys().hasAll(['ownerUid', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerUid', 'ownerEmail', 'updatedAt']) &&
+        isValidId(incoming().ownerUid) &&
+        (!('ownerEmail' in incoming()) || (incoming().ownerEmail is string && incoming().ownerEmail.size() <= 150)) &&
+        isValidTimestamp(incoming().updatedAt);
+      allow delete: if false;
+    }
+
+    // --- Admin Organization-Wide Collection Group Read Access ---
+    // Allows Main Admin and promoted Admins to inspect all records across every team member's workspace
+    match /{path=**}/categories/{categoryId} {
+      allow get, list: if isAdmin();
+    }
+    match /{path=**}/materials/{materialId} {
+      allow get, list: if isAdmin();
+    }
+    match /{path=**}/toys/{toyId} {
+      allow get, list: if isAdmin();
+    }
+    match /{path=**}/artisans/{artisanId} {
+      allow get, list: if isAdmin();
+    }
+    match /{path=**}/orders/{orderId} {
+      allow get, list: if isAdmin();
+    }
+    match /{path=**}/assignments/{assignmentId} {
+      allow get, list: if isAdmin();
+    }
+    match /{path=**}/dispatch_reminders/{reminderId} {
+      allow get, list: if isAdmin();
+    }
+    match /{path=**}/artisan_collections/{collectionId} {
+      allow get, list: if isAdmin();
+    }
+    match /{path=**}/artisan_progress_events/{eventId} {
+      allow get, list: if isAdmin();
+    }
+    match /{path=**}/dispatches/{dispatchId} {
+      allow get, list: if isAdmin();
+    }
+    match /{path=**}/material_calculations/{calculationId} {
+      allow get, list: if isAdmin();
+    }
+
+    // --- Admin Registry ---
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isOwner(adminUid);
+      allow list, write: if false;
+    }
+
+    // --- Mother-Child Pairing Link Codes ---
+    match /link_codes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if false;
+      allow create, update: if isSignedIn() && isValidId(code) &&
+        (isOwner(incoming().motherUid) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(incoming().motherUid))) &&
+        isValidLinkCode(incoming()) &&
+        incoming().code == code &&
+        incoming().keys().hasAll(['code', 'motherUid', 'artisanId', 'artisanName', 'active', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['code', 'motherUid', 'artisanId', 'artisanName', 'active', 'createdAt', 'updatedAt']);
+      allow delete: if isSignedIn() && (isOwner(existing().motherUid) || isAdmin());
+    }
+
+    // --- Linked Artisan Child Device Sessions ---
+    match /artisan_sessions/{childUid} {
+      allow get: if isValidId(childUid) &&
+        (isOwner(childUid) || isAdmin() ||
+          (resource != null && (isOwner(resource.data.motherUid) || (isMotherTeamMember() && isActiveWorkspace(resource.data.motherUid)))));
+      allow list: if isSignedIn() &&
+        (isAdmin() || isOwner(resource.data.motherUid) || (isMotherTeamMember() && isActiveWorkspace(resource.data.motherUid)));
+      allow create: if isValidId(childUid) &&
+        isOwner(childUid) &&
+        isValidArtisanSession(incoming()) &&
+        incoming().childUid == childUid &&
+        incoming().active == true &&
+        incoming().keys().hasAll(['childUid', 'motherUid', 'artisanId', 'artisanName', 'linkCode', 'childEmail', 'active', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['childUid', 'motherUid', 'artisanId', 'artisanName', 'linkCode', 'childEmail', 'active', 'createdAt', 'updatedAt']) &&
+        exists(/databases/$(database)/documents/link_codes/$(incoming().linkCode)) &&
+        get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.active == true &&
+        get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.motherUid == incoming().motherUid &&
+        get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.artisanId == incoming().artisanId;
+      allow update: if isValidId(childUid) &&
+        isValidArtisanSession(incoming()) &&
+        (
+          (isOwner(childUid) &&
+            incoming().childUid == childUid &&
+            incoming().active == true &&
+            exists(/databases/$(database)/documents/link_codes/$(incoming().linkCode)) &&
+            get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.active == true &&
+            get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.motherUid == incoming().motherUid &&
+            get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.artisanId == incoming().artisanId) ||
+          ((isOwner(existing().motherUid) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(existing().motherUid))) &&
+            incoming().childUid == existing().childUid &&
+            incoming().motherUid == existing().motherUid &&
+            incoming().artisanId == existing().artisanId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']))
+        );
+      allow delete: if isValidId(childUid) &&
+        (isOwner(childUid) || isAdmin() || (existing() != null && isOwner(existing().motherUid)));
+    }
+
+    // --- User Profiles ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        incoming().userId == userId &&
+        incoming().keys().hasAll(['userId', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming()) &&
+        (incoming().role == 'ORDER_MANAGER' || (incoming().role == 'ADMIN' && isBootstrappedAdmin()));
+
+      allow update: if isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']) &&
+            !(isOwner(userId) && existing().role == 'ADMIN' && incoming().role != 'ADMIN')) ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // --- Categories ---
+      match /categories/{categoryId} {
+        allow get: if isValidId(userId) && isValidId(categoryId) && isTeamWorkspaceAccess(userId);
+        allow list: if isValidId(userId) && isTeamWorkspaceAccess(userId);
+        allow create: if isValidId(userId) && isValidId(categoryId) &&
+          (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'name', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          isValidCategory(incoming());
+        allow update: if isValidId(userId) && isValidId(categoryId) &&
+          isValidCategory(incoming()) &&
+          (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(categoryId) && (isOwner(userId) || isAdmin());
+      }
+
+      // --- Materials ---
+      match /materials/{materialId} {
+        allow get: if isValidId(userId) && isValidId(materialId) && isTeamWorkspaceAccess(userId);
+        allow list: if isValidId(userId) && isTeamWorkspaceAccess(userId);
+        allow create: if isValidId(userId) && isValidId(materialId) &&
+          (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'colourName', 'colourCode', 'gramsUsed', 'amountPerGram', 'totalCost', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'colourName', 'colourCode', 'gramsUsed', 'amountPerGram', 'totalCost', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          isValidMaterial(incoming());
+        allow update: if isValidId(userId) && isValidId(materialId) &&
+          isValidMaterial(incoming()) &&
+          (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['colourName', 'colourCode', 'gramsUsed', 'amountPerGram', 'totalCost', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(materialId) && (isOwner(userId) || isAdmin());
+      }
+
+      // --- Toys ---
+      match /toys/{toyId} {
+        allow get: if isValidId(userId) && isValidId(toyId) && (isTeamWorkspaceAccess(userId) || hasChildSession(userId));
+        allow list: if isValidId(userId) && (isTeamWorkspaceAccess(userId) || hasChildSession(userId));
+        allow create: if isValidId(userId) && isValidId(toyId) &&
+          (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'toyName', 'toyCode', 'price', 'height', 'heightUnit', 'width', 'widthUnit', 'categoryId', 'categoryName', 'materialsUsed', 'totalMaterialCost', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'toyName', 'toyCode', 'price', 'photoUri', 'height', 'heightUnit', 'width', 'widthUnit', 'categoryId', 'categoryName', 'materialsUsed', 'totalMaterialCost', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          isValidToy(incoming());
+        allow update: if isValidId(userId) && isValidId(toyId) &&
+          isValidToy(incoming()) &&
+          (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['toyName', 'toyCode', 'price', 'photoUri', 'height', 'heightUnit', 'width', 'widthUnit', 'categoryId', 'categoryName', 'materialsUsed', 'totalMaterialCost', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(toyId) && (isOwner(userId) || isAdmin());
+      }
+
+      // --- Artisans (PII protected: team workspace access, admin, or linked child reading own profile only) ---
+      match /artisans/{artisanId} {
+        allow get: if isValidId(userId) && isValidId(artisanId) &&
+          (isTeamWorkspaceAccess(userId) || isLinkedChildArtisan(userId, artisanId));
+        allow list: if isValidId(userId) && isTeamWorkspaceAccess(userId);
+        allow create: if isValidId(userId) && isValidId(artisanId) &&
+          (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'artisanName', 'mobileNo', 'itsNo', 'panNo', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'photoUri', 'artisanName', 'mobileNo', 'itsNo', 'panNo', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          isValidArtisan(incoming());
+        allow update: if isValidId(userId) && isValidId(artisanId) &&
+          isValidArtisan(incoming()) &&
+          (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['photoUri', 'artisanName', 'mobileNo', 'itsNo', 'panNo', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(artisanId) && (isOwner(userId) || isAdmin());
+      }
+
+      // --- Orders (Admin & Order Manager can edit/delete non-dispatched orders; Admin-only for Dispatched overrides) ---
+      match /orders/{orderId} {
+        allow get: if isValidId(userId) && isValidId(orderId) && isTeamWorkspaceAccess(userId);
+        allow list: if isValidId(userId) && isTeamWorkspaceAccess(userId);
+        allow create: if isValidId(userId) && isValidId(orderId) &&
+          ((isTeamWorkspaceAccess(userId) && !isDispatcherRole()) || isAdmin()) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'orderCode', 'orderDateMillis', 'toyId', 'toyName', 'toyCode', 'categoryName', 'unitPrice', 'quantity', 'assignedQty', 'dispatchedQty', 'desiredDispatchDateMillis', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'orderCode', 'orderDateMillis', 'toyId', 'toyName', 'toyCode', 'categoryName', 'unitPrice', 'quantity', 'assignedQty', 'dispatchedQty', 'desiredDispatchDateMillis', 'status', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          isValidOrder(incoming()) &&
+          (isAdmin() || exists(/databases/$(database)/documents/users/$(userId)/toys/$(incoming().toyId)));
+        allow update: if isValidId(userId) && isValidId(orderId) &&
+          isValidOrder(incoming()) &&
+          isTeamWorkspaceAccess(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().orderCode == existing().orderCode &&
+          incoming().createdAt == existing().createdAt &&
+          (existing().status != 'DISPATCHED' || isAdmin()) &&
+          (
+            (
+              ((isTeamWorkspaceAccess(userId) && !isDispatcherRole()) || isAdmin()) &&
+              (isAdmin() || (incoming().assignedQty == existing().assignedQty && incoming().dispatchedQty == existing().dispatchedQty)) &&
+              (isAdmin() || incoming().toyId == existing().toyId || exists(/databases/$(database)/documents/users/$(userId)/toys/$(incoming().toyId))) &&
+              ((existing().assignedQty == 0 && existing().dispatchedQty == 0) || incoming().toyId == existing().toyId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['orderDateMillis', 'toyId', 'toyName', 'toyCode', 'categoryName', 'unitPrice', 'quantity', 'assignedQty', 'dispatchedQty', 'desiredDispatchDateMillis', 'status', 'updatedAt'])
+            ) ||
+            (
+              !isDispatcherRole() &&
+              incoming().assignedQty >= existing().assignedQty &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['assignedQty', 'status', 'updatedAt'])
+            ) ||
+            (
+              incoming().dispatchedQty >= existing().dispatchedQty &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['dispatchedQty', 'status', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(userId) && isValidId(orderId) &&
+          (
+            isAdmin() ||
+            (isTeamWorkspaceAccess(userId) && !isDispatcherRole() && existing().status != 'DISPATCHED' && existing().dispatchedQty == 0)
+          );
+      }
+
+      // --- Artisan Assignments ---
+      match /assignments/{assignmentId} {
+        allow get: if isValidId(userId) && isValidId(assignmentId) &&
+          (isTeamWorkspaceAccess(userId) || isLinkedChildArtisan(userId, resource.data.artisanId));
+        allow list: if isValidId(userId) &&
+          (isTeamWorkspaceAccess(userId) || isLinkedChildArtisan(userId, resource.data.artisanId));
+        allow create: if isValidId(userId) && isValidId(assignmentId) &&
+          ((isTeamWorkspaceAccess(userId) && !isDispatcherRole()) || isAdmin()) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'artisanOrderDateMillis', 'orderId', 'orderCode', 'toyId', 'toyName', 'categoryName', 'artisanId', 'artisanName', 'qtyAssigned', 'completedQty', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'artisanOrderDateMillis', 'orderId', 'orderCode', 'toyId', 'toyName', 'categoryName', 'artisanId', 'artisanName', 'qtyAssigned', 'completedQty', 'unitMaterialCost', 'assignedMaterialCost', 'amountPaid', 'desiredDispatchDateMillis', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          isValidAssignment(incoming()) &&
+          (isAdmin() || (
+            exists(/databases/$(database)/documents/users/$(userId)/orders/$(incoming().orderId)) &&
+            exists(/databases/$(database)/documents/users/$(userId)/artisans/$(incoming().artisanId))
+          ));
+        allow update: if isValidId(userId) && isValidId(assignmentId) &&
+          isValidAssignment(incoming()) &&
+          isTeamWorkspaceAccess(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().orderId == existing().orderId &&
+          incoming().artisanId == existing().artisanId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            isAdmin() ||
+            (
+              incoming().completedQty >= existing().completedQty &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['completedQty', 'updatedAt'])
+            ) ||
+            (
+              !isDispatcherRole() &&
+              (!('amountPaid' in existing()) || incoming().amountPaid >= existing().amountPaid) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['amountPaid', 'updatedAt'])
+            ) ||
+            (
+              !isDispatcherRole() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['toyName', 'categoryName', 'desiredDispatchDateMillis', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(userId) && isValidId(assignmentId) &&
+          (
+            isAdmin() ||
+            (isTeamWorkspaceAccess(userId) && !isDispatcherRole() && existing().completedQty == 0)
+          );
+      }
+
+      // --- Automated Dispatch Reminders (Mother-managed; Read-only for linked Child Artisan) ---
+      match /dispatch_reminders/{reminderId} {
+        allow get: if isValidId(userId) && isValidId(reminderId) &&
+          (isTeamWorkspaceAccess(userId) || isLinkedChildArtisan(userId, resource.data.artisanId));
+        allow list: if isValidId(userId) &&
+          (isTeamWorkspaceAccess(userId) || isLinkedChildArtisan(userId, resource.data.artisanId));
+        allow create: if isValidId(userId) && isValidId(reminderId) &&
+          isTeamWorkspaceAccess(userId) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'artisanId', 'artisanName', 'assignmentId', 'orderId', 'orderCode', 'toyName', 'pendingQty', 'dispatchDateMillis', 'activeFromMillis', 'activeUntilMillis', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'artisanId', 'artisanName', 'assignmentId', 'orderId', 'orderCode', 'toyName', 'pendingQty', 'dispatchDateMillis', 'activeFromMillis', 'activeUntilMillis', 'status', 'createdAt', 'updatedAt']) &&
+          isValidDispatchReminder(incoming()) &&
+          (isAdmin() || (
+            exists(/databases/$(database)/documents/users/$(userId)/artisans/$(incoming().artisanId)) &&
+            exists(/databases/$(database)/documents/users/$(userId)/orders/$(incoming().orderId))
+          ));
+        allow update: if isValidId(userId) && isValidId(reminderId) &&
+          isValidDispatchReminder(incoming()) &&
+          isTeamWorkspaceAccess(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().artisanId == existing().artisanId &&
+          incoming().assignmentId == existing().assignmentId &&
+          incoming().orderId == existing().orderId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['toyName', 'pendingQty', 'dispatchDateMillis', 'activeFromMillis', 'activeUntilMillis', 'status', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(reminderId) && isTeamWorkspaceAccess(userId);
+      }
+
+      // --- Artisan Payment Collections (Mother direct VERIFIED + Child PENDING_VERIFICATION) ---
+      match /artisan_collections/{collectionId} {
+        allow get: if isValidId(userId) && isValidId(collectionId) &&
+          (isTeamWorkspaceAccess(userId) || isLinkedChildArtisan(userId, resource.data.artisanId));
+        allow list: if isValidId(userId) &&
+          (isTeamWorkspaceAccess(userId) || isLinkedChildArtisan(userId, resource.data.artisanId));
+        allow create: if isValidId(userId) && isValidId(collectionId) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'artisanId', 'artisanName', 'assignmentId', 'orderId', 'orderCode', 'toyName', 'amount', 'collectionDateMillis', 'paymentMode', 'remarks', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'artisanId', 'artisanName', 'assignmentId', 'orderId', 'orderCode', 'toyName', 'amount', 'collectionDateMillis', 'paymentMode', 'remarks', 'verificationStatus', 'submittedByRole', 'submittedByUid', 'verifiedByUid', 'verifiedAtMillis', 'verificationNote', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          isValidArtisanCollection(incoming()) &&
+          (isAdmin() || (
+            exists(/databases/$(database)/documents/users/$(userId)/artisans/$(incoming().artisanId)) &&
+            exists(/databases/$(database)/documents/users/$(userId)/assignments/$(incoming().assignmentId))
+          )) &&
+          (
+            (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) ||
+            (
+              isLinkedChildArtisan(userId, incoming().artisanId) &&
+              incoming().verificationStatus == 'PENDING_VERIFICATION' &&
+              incoming().submittedByRole == 'ARTISAN' &&
+              incoming().submittedByUid == request.auth.uid &&
+              (!('verifiedByUid' in incoming()) || incoming().verifiedByUid == '') &&
+              (!('verifiedAtMillis' in incoming()) || incoming().verifiedAtMillis == 0) &&
+              get(/databases/$(database)/documents/users/$(userId)/assignments/$(incoming().assignmentId)).data.artisanId == incoming().artisanId
+            )
+          );
+        allow update: if isValidId(userId) && isValidId(collectionId) &&
+          isValidArtisanCollection(incoming()) &&
+          (isAdmin() || (isOwner(userId) && !isActiveWorkspace(userId))) &&
+          incoming().userId == existing().userId &&
+          incoming().artisanId == existing().artisanId &&
+          incoming().assignmentId == existing().assignmentId &&
+          incoming().orderId == existing().orderId &&
+          incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(userId) && isValidId(collectionId) && (isOwner(userId) || isAdmin());
+      }
+
+      // --- Artisan Child Progress Events (Append-only Child -> Mother sync) ---
+      match /artisan_progress_events/{eventId} {
+        allow get: if isValidId(userId) && isValidId(eventId) &&
+          (isTeamWorkspaceAccess(userId) || isLinkedChildArtisan(userId, resource.data.artisanId));
+        allow list: if isValidId(userId) &&
+          (isTeamWorkspaceAccess(userId) || isLinkedChildArtisan(userId, resource.data.artisanId));
+        allow create: if isValidId(userId) && isValidId(eventId) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'artisanId', 'artisanName', 'assignmentId', 'orderId', 'orderCode', 'toyName', 'qtyCompletedDelta', 'note', 'status', 'submittedByUid', 'reportedAtMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'artisanId', 'artisanName', 'assignmentId', 'orderId', 'orderCode', 'toyName', 'qtyCompletedDelta', 'note', 'status', 'submittedByUid', 'reportedAtMillis', 'createdAt', 'updatedAt']) &&
+          isValidProgressEvent(incoming()) &&
+          incoming().status == 'PENDING_REVIEW' &&
+          incoming().submittedByUid == request.auth.uid &&
+          exists(/databases/$(database)/documents/users/$(userId)/assignments/$(incoming().assignmentId)) &&
+          get(/databases/$(database)/documents/users/$(userId)/assignments/$(incoming().assignmentId)).data.artisanId == incoming().artisanId &&
+          (isTeamWorkspaceAccess(userId) || isLinkedChildArtisan(userId, incoming().artisanId));
+        allow update: if isValidId(userId) && isValidId(eventId) &&
+          isValidProgressEvent(incoming()) &&
+          (isAdmin() || (isOwner(userId) && !isActiveWorkspace(userId))) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(eventId) &&
+          (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId)));
+      }
+
+      // --- Dispatches ---
+      match /dispatches/{dispatchId} {
+        allow get: if isValidId(userId) && isValidId(dispatchId) && isTeamWorkspaceAccess(userId);
+        allow list: if isValidId(userId) && isTeamWorkspaceAccess(userId);
+        allow create: if isValidId(userId) && isValidId(dispatchId) &&
+          isTeamWorkspaceAccess(userId) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'dispatchCode', 'dispatchDateMillis', 'dispatchCity', 'dispatchedBy', 'bundleWeightKg', 'items', 'totalCompletedQty', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'dispatchCode', 'dispatchDateMillis', 'dispatchCity', 'dispatchedBy', 'bundleWeightKg', 'courierCharges', 'bundlePhotoUri', 'receiptUri', 'receiptName', 'items', 'totalCompletedQty', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          isValidDispatch(incoming());
+        allow update: if isValidId(userId) && isValidId(dispatchId) &&
+          isValidDispatch(incoming()) &&
+          isAdmin() &&
+          incoming().userId == existing().userId &&
+          incoming().dispatchCode == existing().dispatchCode &&
+          incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(userId) && isValidId(dispatchId) && (isOwner(userId) || isAdmin());
+      }
+
+      // --- Saved Material Calculations ---
+      match /material_calculations/{calculationId} {
+        allow get: if isValidId(userId) && isValidId(calculationId) && isTeamWorkspaceAccess(userId);
+        allow list: if isValidId(userId) && isTeamWorkspaceAccess(userId);
+        allow create: if isValidId(userId) && isValidId(calculationId) &&
+          isTeamWorkspaceAccess(userId) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'toyId', 'toyName', 'toyCode', 'categoryName', 'toyQuantity', 'items', 'totalCumulativeGrams', 'calculatedAtMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'toyId', 'toyName', 'toyCode', 'categoryName', 'toyQuantity', 'items', 'totalCumulativeGrams', 'calculatedAtMillis', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          isValidMaterialCalculation(incoming()) &&
+          (isAdmin() || exists(/databases/$(database)/documents/users/$(userId)/toys/$(incoming().toyId)));
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(calculationId) && (isOwner(userId) || isAdmin());
+      }
+    }
+  }
+}
