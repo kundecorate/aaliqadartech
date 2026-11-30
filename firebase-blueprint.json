@@ -52,7 +52,7 @@
         "toyName": { "type": "string", "description": "Crochet toy name." },
         "toyCode": { "type": "string", "description": "Unique uppercase alphanumeric code matching ^[A-Z0-9]+$." },
         "price": { "type": "number", "description": "Toy selling price in INR." },
-        "photoUri": { "type": "string", "description": "Optional local photo URI or reference." },
+        "photoUri": { "type": "string", "description": "Optional synced JPEG data URI or photo URL reference stored in Firestore." },
         "height": { "type": "number", "description": "Toy height." },
         "heightUnit": { "type": "string", "enum": ["cm", "in"], "description": "Height measurement unit." },
         "width": { "type": "number", "description": "Toy width." },

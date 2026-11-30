@@ -1,4 +1,10 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.StringReader
+import java.util.Properties
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.TaskAction
 
 plugins {
   alias(libs.plugins.android.application)
@@ -8,6 +14,19 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+val versionPropsFile = layout.projectDirectory.file("version.properties")
+val versionPropsText = providers.fileContents(versionPropsFile).asText.orNull ?: ""
+val versionProps = Properties().apply {
+  if (versionPropsText.isNotBlank()) {
+    load(StringReader(versionPropsText))
+  }
+}
+val appVersionMajor = versionProps.getProperty("VERSION_MAJOR")?.toIntOrNull() ?: 1
+val appVersionMinor = versionProps.getProperty("VERSION_MINOR")?.toIntOrNull() ?: 0
+val appVersionPatch = versionProps.getProperty("VERSION_PATCH")?.toIntOrNull() ?: 1
+val appVersionCode = versionProps.getProperty("VERSION_CODE")?.toIntOrNull() ?: 2
+val appVersionName = "$appVersionMajor.$appVersionMinor.$appVersionPatch"
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -16,8 +35,8 @@ android {
     applicationId = "com.aistudio.crochetcraft.vkmqtz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = appVersionCode
+    versionName = appVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -137,4 +156,45 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   // "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
+}
+
+abstract class IncrementAppVersionTask : DefaultTask() {
+  @get:Internal
+  abstract val versionFile: RegularFileProperty
+
+  @TaskAction
+  fun increment() {
+    val file = versionFile.get().asFile
+    val props = Properties()
+    if (file.exists()) {
+      file.reader(Charsets.UTF_8).use { props.load(it) }
+    }
+    val major = props.getProperty("VERSION_MAJOR")?.toIntOrNull() ?: 1
+    val minor = props.getProperty("VERSION_MINOR")?.toIntOrNull() ?: 0
+    val patch = props.getProperty("VERSION_PATCH")?.toIntOrNull() ?: 1
+    val code = props.getProperty("VERSION_CODE")?.toIntOrNull() ?: 2
+
+    val nextPatch = patch + 1
+    val nextCode = code + 1
+
+    val updated = buildString {
+      appendLine("VERSION_MAJOR=$major")
+      appendLine("VERSION_MINOR=$minor")
+      appendLine("VERSION_PATCH=$nextPatch")
+      appendLine("VERSION_CODE=$nextCode")
+    }
+    file.writeText(updated, Charsets.UTF_8)
+  }
+}
+
+val incrementAppVersion = tasks.register<IncrementAppVersionTask>("incrementAppVersion") {
+  versionFile.set(versionPropsFile)
+}
+
+tasks.configureEach {
+  if (name == "assembleDebug" || name == "assembleRelease" ||
+      name == "bundleDebug" || name == "bundleRelease"
+  ) {
+    finalizedBy(incrementAppVersion)
+  }
 }

@@ -128,6 +128,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.PhotoSyncCodec
 import com.example.model.ThemeMode
 import com.example.model.UserRole
 import com.example.model.formatDate
@@ -508,8 +509,9 @@ fun MediaPickerField(
             horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
         ) {
             if (!photoUri.isNullOrBlank()) {
+                val photoModel = rememberSyncedPhotoModel(photoUri)
                 AsyncImage(
-                    model = photoUri,
+                    model = photoModel,
                     contentDescription = label,
                     modifier = Modifier
                         .size(previewSize)
@@ -589,6 +591,18 @@ private fun createPhotoFileUri(context: Context): Uri {
     val photosDir = File(context.filesDir, "photos").apply { mkdirs() }
     val file = File(photosDir, "craft_${System.currentTimeMillis()}.jpg")
     return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+}
+
+@Composable
+fun rememberSyncedPhotoModel(photoUri: String?, fallbackRes: Int? = null): Any? {
+    return remember(photoUri, fallbackRes) {
+        when {
+            photoUri.isNullOrBlank() -> fallbackRes
+            PhotoSyncCodec.isSyncedDataUri(photoUri) ->
+                PhotoSyncCodec.decodeDataUriToBytes(photoUri) ?: fallbackRes
+            else -> photoUri
+        }
+    }
 }
 
 @Composable

@@ -176,7 +176,7 @@ service cloud.firestore {
         data.toyCode is string && data.toyCode.size() >= 1 && data.toyCode.size() <= 30 &&
         data.toyCode.matches('^[A-Z0-9]+$') &&
         isNum(data.price) && data.price > 0 &&
-        (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 500)) &&
+        (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 250000)) &&
         isNum(data.height) && data.height > 0 &&
         data.heightUnit in ['cm', 'in'] &&
         isNum(data.width) && data.width > 0 &&
@@ -393,7 +393,7 @@ service cloud.firestore {
       allow get, list: if isAdmin();
     }
     match /{path=**}/toys/{toyId} {
-      allow get, list: if isAdmin();
+      allow get, list: if isAdmin() || isMotherTeamMember() || isActiveChildDevice();
     }
     match /{path=**}/artisans/{artisanId} {
       allow get, list: if isAdmin();
@@ -682,8 +682,8 @@ service cloud.firestore {
 
       // --- Toys ---
       match /toys/{toyId} {
-        allow get: if isValidId(userId) && isValidId(toyId) && (isTeamWorkspaceAccess(userId) || hasChildSession(userId));
-        allow list: if isValidId(userId) && (isTeamWorkspaceAccess(userId) || hasChildSession(userId));
+        allow get: if isValidId(userId) && isValidId(toyId) && (isTeamWorkspaceAccess(userId) || hasChildSession(userId) || isActiveChildDevice());
+        allow list: if isValidId(userId) && (isTeamWorkspaceAccess(userId) || hasChildSession(userId) || isActiveChildDevice());
         allow create: if isValidId(userId) && isValidId(toyId) &&
           (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
           incoming().userId == userId &&

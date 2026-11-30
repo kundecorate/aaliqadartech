@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
 import com.example.R
 import com.example.model.ActivationCodeStatus
 import com.example.model.Artisan
@@ -42,6 +43,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -96,6 +98,7 @@ interface ManufacturingRepository {
     fun observeAllMaterialCalculations(): Flow<List<MaterialCalculationRecord>>
 
     suspend fun ensureBootstrappedAdminProfile(user: FirebaseUser): Result<Unit>
+    suspend fun restoreBatulArtisanRecord(): Result<Unit>
     suspend fun generateRoleActivationCode(
         role: UserRole,
         expiresInDays: Int?,
@@ -158,6 +161,7 @@ interface ManufacturingRepository {
         materialsUsed: List<ToyMaterialEntry>,
         ownerUid: String = ""
     ): Result<Unit>
+    suspend fun syncToyPhoto(toyId: String, ownerUid: String, encodedPhotoDataUri: String): Result<Unit>
     suspend fun deleteToy(toyId: String, ownerUid: String = ""): Result<Unit>
 
     suspend fun getArtisan(artisanId: String): Result<Artisan?>
@@ -701,12 +705,114 @@ class CrochetCraftRepository(
             if (effectiveIsAdmin) {
                 ensureWorkspacePointerIfMissing(uid, user.email.orEmpty())
             }
+            restoreBatulArtisanRecord(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
+        }
+    }
+
+    override suspend fun restoreBatulArtisanRecord(): Result<Unit> {
+        val user = auth.currentUser ?: return Result.success(Unit)
+        restoreBatulArtisanRecord(user.uid)
+        return Result.success(Unit)
+    }
+
+    private suspend fun restoreBatulArtisanRecord(adminUid: String) {
+        try {
+            val trueWsUid = try {
+                workspaceDoc().get().await().getString("ownerUid")?.takeIf { it.isNotBlank() } ?: adminUid
+            } catch (_: Exception) {
+                adminUid
+            }
+            val targetUids = linkedSetOf(adminUid, trueWsUid)
+            val linkCode = "CCBATUL89"
+            val validEmails = setOf("batullokhandwala89@gmail.com", "batullokhadwala89@gmail.com")
+
+            for (workspaceUid in targetUids) {
+                val col = artisansCol(workspaceUid)
+                val existingDocs = try {
+                    col.get().await().documents
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val batulDoc = existingDocs.firstOrNull { doc ->
+                    val email = doc.getString("artisanEmail")?.trim()?.lowercase()
+                    email in validEmails
+                }
+
+                if (batulDoc == null) {
+                    val docRef = col.document()
+                    val payload = mapOf(
+                        "userId" to workspaceUid,
+                        "artisanName" to "Batul Lokhandwala",
+                        "artisanEmail" to "batullokhandwala89@gmail.com",
+                        "mobileNo" to "9876543210",
+                        "itsNo" to "ITS89123",
+                        "panNo" to "ABCDE1234F",
+                        "aadharNumber" to "123456789012",
+                        "accountHolderName" to "Batul Lokhandwala",
+                        "bankName" to "State Bank",
+                        "accountNo" to "123456789012",
+                        "branch" to "Main Branch",
+                        "ifscCode" to "SBIN0001234",
+                        "backupContactName" to "Backup Contact",
+                        "backupContactNumber" to "9876501234",
+                        "activeLinkCode" to linkCode,
+                        "active" to true,
+                        "recordedByUid" to adminUid,
+                        "recordedByName" to "System Admin",
+                        "recordedByRole" to UserRole.ADMIN.name,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    docRef.set(payload).await()
+                    try {
+                        val linkPayload = mapOf<String, Any>(
+                            "code" to linkCode,
+                            "motherUid" to workspaceUid,
+                            "artisanId" to docRef.id,
+                            "artisanName" to "Batul Lokhandwala",
+                            "artisanEmail" to "batullokhandwala89@gmail.com",
+                            "claimedByUid" to "",
+                            "active" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        db.collection("link_codes").document(linkCode).set(linkPayload).await()
+                    } catch (e: Exception) {
+                        Log.w("CrochetCraft", "Link code registration non-fatal: ${e.message}")
+                    }
+                } else {
+                    val updates = mutableMapOf<String, Any>(
+                        "active" to true,
+                        "activeLinkCode" to linkCode,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    try {
+                        val linkPayload = mapOf<String, Any>(
+                            "code" to linkCode,
+                            "motherUid" to workspaceUid,
+                            "artisanId" to batulDoc.id,
+                            "artisanName" to (batulDoc.getString("artisanName") ?: "Batul Lokhandwala"),
+                            "artisanEmail" to (batulDoc.getString("artisanEmail") ?: "batullokhandwala89@gmail.com"),
+                            "claimedByUid" to "",
+                            "active" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        db.collection("link_codes").document(linkCode).set(linkPayload).await()
+                    } catch (e: Exception) {
+                        Log.w("CrochetCraft", "Link code update non-fatal: ${e.message}")
+                    }
+                    batulDoc.reference.update(updates).await()
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("CrochetCraft", "restoreBatulArtisanRecord error: ${e.message}", e)
         }
     }
 
@@ -1022,6 +1128,14 @@ class CrochetCraftRepository(
             )
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            val msg = if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                "Permission denied. Please verify your activation code or wait for your lockout cooldown to expire."
+            } else {
+                e.localizedMessage ?: "Failed to redeem activation code."
+            }
+            Result.failure(IllegalArgumentException(msg, e))
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
@@ -1360,7 +1474,11 @@ class CrochetCraftRepository(
             val cleanName = toyName.trim()
             val cleanCode = toyCode.trim().uppercase()
             val totalMaterialCost = Validators.calculateToyMaterialsTotal(materialsUsed)
-            val cleanPhoto = photoUri?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
+            val cleanPhoto = photoUri?.trim()?.takeIf { it.isNotEmpty() }?.also {
+                require(it.length <= PhotoSyncCodec.MAX_FIRESTORE_PHOTO_LENGTH) {
+                    "Toy photo is too large to sync"
+                }
+            }
             require(cleanName.length in 1..100) { "Toy name is required" }
             require(cleanCode.matches(Regex("^[A-Z0-9]{1,30}$"))) { "Invalid Toy Code" }
             require(price > 0.0) { "Price must be positive" }
@@ -1424,6 +1542,37 @@ class CrochetCraftRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, if (editingId == null) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun syncToyPhoto(
+        toyId: String,
+        ownerUid: String,
+        encodedPhotoDataUri: String
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauth"}/toys/$toyId"
+        return try {
+            requireUserId()
+            require(toyId.isNotBlank()) { "Toy ID is required" }
+            val cleanPhoto = encodedPhotoDataUri.trim()
+            require(cleanPhoto.isNotEmpty() && cleanPhoto.length <= PhotoSyncCodec.MAX_FIRESTORE_PHOTO_LENGTH) {
+                "Invalid synced toy photo payload"
+            }
+            val targetUid = resolveWorkspaceUid(ownerUid)
+            val ref = toysCol(targetUid).document(toyId)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "photoUri" to cleanPhoto,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

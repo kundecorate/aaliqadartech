@@ -15,6 +15,7 @@ import com.example.model.PaymentMode
 import com.example.model.ProgressEventStatus
 import com.example.model.Toy
 import com.example.model.Validators
+import com.example.security.ActivationCodeCrypto
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -146,7 +147,13 @@ class ChildSyncRepository(
         observeQuery(
             path = "users/$motherUid/toys",
             query = toysCol(motherUid)
-        ) { list -> list.sortedBy { it.toyName } }
+        ) { list -> list.sortedBy { it.toyName.lowercase() } }
+
+    fun observeAllChildToys(): Flow<List<Toy>> =
+        observeQuery(
+            path = "toys(collectionGroup)",
+            query = db.collectionGroup("toys")
+        ) { list -> list.sortedBy { it.toyName.lowercase() } }
 
     fun observeChildAssignments(motherUid: String, artisanId: String): Flow<List<ArtisanAssignment>> =
         observeQuery(
@@ -275,7 +282,7 @@ class ChildSyncRepository(
 
     // --- Child App: Pairing & Unpairing ---
     suspend fun pairChildDeviceWithCode(rawCode: String): Result<ArtisanChildSession> {
-        val cleanCode = rawCode.trim().uppercase(Locale.US)
+        val cleanCode = ActivationCodeCrypto.normalizeCode(rawCode)
         val path = "link_codes/$cleanCode"
         return try {
             val childUid = requireUserId()
@@ -348,6 +355,14 @@ class ChildSyncRepository(
             )
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            logSyncError(e, "PAIR_CHILD", path)
+            val msg = if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                "Permission denied. Please verify your activation code or wait for your lockout cooldown to expire."
+            } else {
+                e.localizedMessage ?: "Failed to verify activation code."
+            }
+            Result.failure(IllegalArgumentException(msg, e))
         } catch (e: Exception) {
             logSyncError(e, "PAIR_CHILD", path)
             Result.failure(e)

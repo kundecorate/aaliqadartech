@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -168,7 +170,7 @@ fun ArtisansScreen(
     onPreviewChildPortal: ((Artisan) -> Unit)? = null
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var activeGroupExpanded by rememberSaveable { mutableStateOf(false) }
+    var activeGroupExpanded by rememberSaveable { mutableStateOf(true) }
     var inactiveGroupExpanded by rememberSaveable { mutableStateOf(false) }
     var editingArtisan by remember { mutableStateOf<Artisan?>(null) }
     var showDialog by remember { mutableStateOf(false) }
@@ -193,6 +195,7 @@ fun ArtisansScreen(
         artisans.filter {
             searchQuery.isBlank() ||
                 it.artisanName.contains(searchQuery, ignoreCase = true) ||
+                it.artisanEmail.contains(searchQuery, ignoreCase = true) ||
                 it.mobileNo.contains(searchQuery) ||
                 it.itsNo.contains(searchQuery, ignoreCase = true) ||
                 it.aadharNumber.contains(searchQuery)
@@ -244,7 +247,7 @@ fun ArtisansScreen(
                 CompactSearchField(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
-                    placeholder = "Search artisan by name, mobile, ITS, or Aadhar",
+                    placeholder = "Search artisan by name, email, mobile, ITS, or Aadhar",
                     modifier = Modifier.testTag("artisan_search_input")
                 )
 
@@ -826,8 +829,10 @@ private fun ArtisanCard(
 ) {
     val clipboard = LocalClipboardManager.current
     val statusColor = if (artisan.active) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
+    var expanded by rememberSaveable(artisan.id) { mutableStateOf(false) }
+
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (artisan.active) {
                 MaterialTheme.colorScheme.surface
@@ -835,18 +840,24 @@ private fun ArtisanCard(
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
             }
         ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
         border = BorderStroke(
             1.dp,
             if (artisan.active) {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
             } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
             }
-        )
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("artisan_card_${artisan.id}")
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
@@ -868,50 +879,61 @@ private fun ArtisanCard(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
-                    if (canEdit || canDelete) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (canEdit) {
-                                IconButton(
-                                    onClick = onEdit,
-                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                ) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Edit ${artisan.artisanName}")
-                                }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { expanded = !expanded },
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("toggle_artisan_${artisan.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (expanded) "Collapse ${artisan.artisanName}" else "Expand ${artisan.artisanName}",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        if (canEdit) {
+                            IconButton(
+                                onClick = onEdit,
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = "Edit ${artisan.artisanName}", modifier = Modifier.size(18.dp))
                             }
-                            if (canDelete) {
-                                IconButton(
-                                    onClick = onDelete,
-                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = "Delete ${artisan.artisanName}",
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                }
+                        }
+                        if (canDelete) {
+                            IconButton(
+                                onClick = onDelete,
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Delete ${artisan.artisanName}",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(modifier = Modifier.padding(start = 16.dp)) {
+                    Box(modifier = Modifier.padding(start = 12.dp)) {
                         if (!artisan.photoUri.isNullOrBlank()) {
                             AsyncImage(
                                 model = artisan.photoUri,
                                 contentDescription = artisan.artisanName,
                                 modifier = Modifier
-                                    .size(56.dp)
+                                    .size(46.dp)
                                     .clip(CircleShape),
                                 contentScale = ContentScale.Crop
                             )
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .size(56.dp)
+                                    .size(46.dp)
                                     .clip(CircleShape)
                                     .background(
                                         if (artisan.active) MaterialTheme.colorScheme.primaryContainer
@@ -921,7 +943,7 @@ private fun ArtisanCard(
                             ) {
                                 Text(
                                     text = artisan.artisanName.take(2).uppercase(),
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleSmall,
                                     color = if (artisan.active) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
@@ -934,13 +956,13 @@ private fun ArtisanCard(
                     }
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
                             text = artisan.artisanName,
                             style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 20.sp,
-                                lineHeight = 25.sp
+                                fontSize = 18.sp,
+                                lineHeight = 23.sp
                             ),
                             fontWeight = FontWeight.Bold,
                             softWrap = true,
@@ -950,6 +972,23 @@ private fun ArtisanCard(
                                 .fillMaxWidth()
                                 .testTag("artisan_name_text_${artisan.id}")
                         )
+                        Text(
+                            text = "${artisan.mobileNo} • ${financialSummary.perOrder.size} orders • Bal: ${formatInr(financialSummary.totalUnpaidToCollect)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -991,50 +1030,48 @@ private fun ArtisanCard(
                             )
                         }
                     }
-                }
-            }
 
-            if (canEdit) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = statusColor.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.28f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (artisan.active) "Status: Active" else "Status: Inactive",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = statusColor
-                            )
-                            Text(
-                                text = if (artisan.active) {
-                                    "Available for new production order placements"
-                                } else {
-                                    "Hidden from new order placements"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    if (canEdit) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = statusColor.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.28f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (artisan.active) "Status: Active" else "Status: Inactive",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = statusColor
+                                    )
+                                    Text(
+                                        text = if (artisan.active) {
+                                            "Available for new production order placements"
+                                        } else {
+                                            "Hidden from new order placements"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = artisan.active,
+                                    onCheckedChange = { checked -> onToggleActive(checked) },
+                                    enabled = !isSubmitting,
+                                    modifier = Modifier.testTag("artisan_active_switch_${artisan.id}")
+                                )
+                            }
                         }
-                        Switch(
-                            checked = artisan.active,
-                            onCheckedChange = { checked -> onToggleActive(checked) },
-                            enabled = !isSubmitting,
-                            modifier = Modifier.testTag("artisan_active_switch_${artisan.id}")
-                        )
                     }
-                }
-            }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1404,6 +1441,8 @@ private fun ArtisanCard(
                             }
                         }
                     }
+                }
+            }
                 }
             }
         }

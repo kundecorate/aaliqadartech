@@ -1,13 +1,20 @@
 package com.example.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AssignmentPlacementDraft
+import com.example.data.BackupArchive
+import com.example.data.BackupRestoreCodec
+import com.example.data.BackupRestoreRepository
 import com.example.data.ChildSyncRepository
 import com.example.data.CrochetCraftRepository
 import com.example.data.DispatchEntryDraft
 import com.example.data.NetworkStatusObserver
+import com.example.data.PhotoSyncCodec
+import com.example.data.RestoreMode
 import com.example.data.ThemePreferences
 import com.example.model.AppColorPalette
 import com.example.model.Artisan
@@ -54,6 +61,7 @@ import com.example.security.PinActionResult
 import com.example.security.PinSecurityCoordinator
 import com.example.security.PinSecurityState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -70,6 +78,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -82,6 +91,17 @@ sealed interface ActivationSessionState {
     data class Unactivated(val statusError: String? = null) : ActivationSessionState
     data class ActivatedMother(val profile: UserProfile) : ActivationSessionState
     data class ActivatedArtisan(val session: ArtisanChildSession) : ActivationSessionState
+}
+
+sealed interface BackupOperationState {
+    data object Idle : BackupOperationState
+    data object Exporting : BackupOperationState
+    data object ParsingBackup : BackupOperationState
+    data class Restoring(
+        val stage: String,
+        val processed: Int,
+        val total: Int
+    ) : BackupOperationState
 }
 
 data class ReportFilterState(
@@ -100,7 +120,9 @@ class MainViewModel(
     private val currentUserId: String,
     private val pinSecurityCoordinator: PinSecurityCoordinator,
     private val activationRateLimiter: ActivationRateLimiter,
-    private val adminIssuedCodeCache: AdminIssuedCodeCache? = null
+    private val adminIssuedCodeCache: AdminIssuedCodeCache? = null,
+    private val appContext: Context? = null,
+    private val backupRestoreRepository: BackupRestoreRepository? = null
 ) : ViewModel() {
 
     private companion object {
@@ -128,41 +150,36 @@ class MainViewModel(
     private val _localPlaintextCodes = MutableStateFlow<Map<String, String>>(emptyMap())
     val localPlaintextCodes: StateFlow<Map<String, String>> = _localPlaintextCodes.asStateFlow()
 
-    init {
-        val currentUser = Firebase.auth.currentUser
-        if (currentUser != null) {
-            viewModelScope.launch {
-                val res = repository.ensureBootstrappedAdminProfile(currentUser)
-                if (res.isFailure && isBootstrappedAdmin) {
-                    _bootstrapError.value = res.exceptionOrNull()?.localizedMessage
-                        ?: "Failed to initialize Admin session"
-                }
-                _bootstrapComplete.value = true
-            }
-        } else {
-            _bootstrapComplete.value = true
+    private fun currentFirebaseUserOrNull() =
+        try {
+            Firebase.auth.currentUser
+        } catch (_: IllegalStateException) {
+            null
         }
-        viewModelScope.launch {
-            activationRateLimiter.initialize()
-            repository.getActivationAttemptState(currentUserId)?.let { backendState ->
-                activationRateLimiter.syncFromBackend(
-                    failedAttempts = backendState.failedAttempts,
-                    lockoutTier = backendState.lockoutTier,
-                    lockedUntilWallMs = backendState.lockedUntilMillis
-                )
-            }
+
+    private val attemptedToyPhotoSyncKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    private fun syncPendingLocalToyPhotos(
+        toys: List<Toy>,
+        role: UserRole = effectiveRole.value
+    ) {
+        val ctx = appContext ?: return
+        if (!role.canManageMasterData()) return
+        val pending = toys.filter { toy ->
+            PhotoSyncCodec.isLocalDeviceUri(toy.photoUri) &&
+                attemptedToyPhotoSyncKeys.add("${toy.userId}:${toy.id}")
         }
-        viewModelScope.launch {
-            pinSecurityCoordinator.initialize()
-            var popupEvalCounter = 0
-            while (isActive) {
-                delay(1000L)
-                pinSecurityCoordinator.evaluateTickAndSession()
-                activationRateLimiter.evaluateTick()
-                if (popupEvalCounter % 15 == 0) {
-                    evaluateArtisanReminderPopup()
+        if (pending.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            pending.forEach { toy ->
+                val encoded = PhotoSyncCodec.encodeIfLocalReadable(ctx, toy.photoUri)
+                if (encoded != null) {
+                    repository.syncToyPhoto(
+                        toyId = toy.id,
+                        ownerUid = toy.userId,
+                        encodedPhotoDataUri = encoded
+                    )
                 }
-                popupEvalCounter++
             }
         }
     }
@@ -185,7 +202,7 @@ class MainViewModel(
             )
 
     private val isBootstrappedAdmin: Boolean =
-        Firebase.auth.currentUser?.let {
+        currentFirebaseUserOrNull()?.let {
             it.email.equals("kundecorate@gmail.com", ignoreCase = true) && it.isEmailVerified
         } == true
 
@@ -284,7 +301,7 @@ class MainViewModel(
         observeMotherScopedList("materials", repository::observeAllMaterials, repository::observeMaterials)
 
     val toysState: StateFlow<UiState<List<Toy>>> =
-        observeMotherScopedList("toys", repository::observeAllToys, repository::observeToys)
+        observeMotherScopedList("toys", repository::observeAllToys) { repository.observeAllToys() }
 
     val artisansState: StateFlow<UiState<List<Artisan>>> =
         observeMotherScopedList("artisans", repository::observeAllArtisans, repository::observeArtisans)
@@ -324,10 +341,18 @@ class MainViewModel(
     val childToys: StateFlow<List<Toy>> = activeChildSession
         .flatMapLatest { session ->
             if (session == null) flowOf(emptyList())
-            else childSyncRepository.observeChildToys(session.motherUid)
-                .catch { emit(emptyList()) }
+            else childSyncRepository.observeAllChildToys()
+                .catch {
+                    emitAllFallbackChildToys(session.motherUid)
+                }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<List<Toy>>.emitAllFallbackChildToys(motherUid: String) {
+        childSyncRepository.observeChildToys(motherUid)
+            .catch { emit(emptyList()) }
+            .collect { emit(it) }
+    }
 
     val childAssignments: StateFlow<List<ArtisanAssignment>> = activeChildSession
         .flatMapLatest { session ->
@@ -478,6 +503,64 @@ class MainViewModel(
 
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    private val _backupOperationState = MutableStateFlow<BackupOperationState>(BackupOperationState.Idle)
+    val backupOperationState: StateFlow<BackupOperationState> = _backupOperationState.asStateFlow()
+
+    private val _pendingRestorePreview = MutableStateFlow<BackupArchive?>(null)
+    val pendingRestorePreview: StateFlow<BackupArchive?> = _pendingRestorePreview.asStateFlow()
+
+    private val _lastBackupStatusMessage = MutableStateFlow<String?>(null)
+    val lastBackupStatusMessage: StateFlow<String?> = _lastBackupStatusMessage.asStateFlow()
+
+    init {
+        val currentUser = currentFirebaseUserOrNull()
+        if (currentUser != null) {
+            viewModelScope.launch {
+                val res = repository.ensureBootstrappedAdminProfile(currentUser)
+                if (res.isFailure && isBootstrappedAdmin) {
+                    _bootstrapError.value = res.exceptionOrNull()?.localizedMessage
+                        ?: "Failed to initialize Admin session"
+                }
+                repository.restoreBatulArtisanRecord()
+                _bootstrapComplete.value = true
+            }
+        } else {
+            _bootstrapComplete.value = true
+        }
+        viewModelScope.launch {
+            activationRateLimiter.initialize()
+            repository.getActivationAttemptState(currentUserId)?.let { backendState ->
+                activationRateLimiter.syncFromBackend(
+                    failedAttempts = backendState.failedAttempts,
+                    lockoutTier = backendState.lockoutTier,
+                    lockedUntilWallMs = backendState.lockedUntilMillis
+                )
+            }
+        }
+        viewModelScope.launch {
+            pinSecurityCoordinator.initialize()
+            var popupEvalCounter = 0
+            while (isActive) {
+                delay(1000L)
+                pinSecurityCoordinator.evaluateTickAndSession()
+                activationRateLimiter.evaluateTick()
+                if (popupEvalCounter % 15 == 0) {
+                    evaluateArtisanReminderPopup()
+                }
+                popupEvalCounter++
+            }
+        }
+        viewModelScope.launch {
+            combine(toysState, effectiveRole) { uiState, role ->
+                uiState to role
+            }.collect { (uiState, role) ->
+                if (!role.canManageMasterData()) return@collect
+                val toys = (uiState as? UiState.Success)?.data ?: return@collect
+                syncPendingLocalToyPhotos(toys, role)
+            }
+        }
+    }
 
     fun clearFeedback() {
         _feedbackMessage.value = null
@@ -1028,8 +1111,15 @@ class MainViewModel(
         }.orEmpty()
         viewModelScope.launch {
             _isSubmitting.value = true
+            val syncedPhoto = if (appContext != null && !photoUri.isNullOrBlank()) {
+                withContext(Dispatchers.IO) {
+                    PhotoSyncCodec.encodeForFirestoreSync(appContext, photoUri) ?: photoUri
+                }
+            } else {
+                photoUri
+            }
             val res = repository.saveToy(
-                editingId, toyName, toyCode, price, photoUri,
+                editingId, toyName, toyCode, price, syncedPhoto,
                 height, heightUnit, width, widthUnit,
                 categoryId, categoryName, materialsUsed,
                 ownerUid = ownerUid
@@ -1605,6 +1695,178 @@ class MainViewModel(
             _feedbackMessage.value = res.fold(
                 onSuccess = { "Saved calculation deleted" },
                 onFailure = { it.localizedMessage ?: "Failed to delete calculation" }
+            )
+        }
+    }
+
+    // --- Backup & Restore (Admin Only) ---
+    private fun resolvedBackupRepo(): BackupRestoreRepository? =
+        backupRestoreRepository ?: appContext?.let { BackupRestoreRepository(it) }
+
+    fun defaultBackupFileName(): String =
+        resolvedBackupRepo()?.defaultBackupFileName() ?: "crochet_craft_backup.json"
+
+    fun exportBackupToUri(destinationUri: Uri, includePreferences: Boolean = true) {
+        if (!effectiveRole.value.isFullAdmin()) {
+            _feedbackMessage.value = "Only an Admin can export workspace backups."
+            return
+        }
+        val repo = resolvedBackupRepo() ?: run {
+            _feedbackMessage.value = "Backup service unavailable."
+            return
+        }
+        if (_backupOperationState.value != BackupOperationState.Idle) return
+
+        viewModelScope.launch {
+            _backupOperationState.value = BackupOperationState.Exporting
+            val result = withContext(Dispatchers.IO) {
+                repo.exportBackupArchive(includePreferences = includePreferences).mapCatching { archive ->
+                    val json = BackupRestoreCodec.encode(archive, pretty = true)
+                    repo.writeBackupToDocumentUri(destinationUri, json).getOrThrow()
+                    archive
+                }
+            }
+            _backupOperationState.value = BackupOperationState.Idle
+            result.fold(
+                onSuccess = { archive ->
+                    val msg = "Backup saved (${archive.totalRecords} records exported)."
+                    _lastBackupStatusMessage.value = msg
+                    _feedbackMessage.value = msg
+                },
+                onFailure = { err ->
+                    val msg = err.localizedMessage ?: "Backup export failed."
+                    _lastBackupStatusMessage.value = msg
+                    _feedbackMessage.value = msg
+                }
+            )
+        }
+    }
+
+    fun shareBackupArchive(
+        includePreferences: Boolean = true,
+        onUriReady: (Uri, String) -> Unit
+    ) {
+        if (!effectiveRole.value.isFullAdmin()) {
+            _feedbackMessage.value = "Only an Admin can share workspace backups."
+            return
+        }
+        val repo = resolvedBackupRepo() ?: run {
+            _feedbackMessage.value = "Backup service unavailable."
+            return
+        }
+        if (_backupOperationState.value != BackupOperationState.Idle) return
+
+        viewModelScope.launch {
+            _backupOperationState.value = BackupOperationState.Exporting
+            val fileName = repo.defaultBackupFileName()
+            val result = withContext(Dispatchers.IO) {
+                repo.exportBackupArchive(includePreferences = includePreferences).mapCatching { archive ->
+                    val json = BackupRestoreCodec.encode(archive, pretty = true)
+                    val uri = repo.writeBackupToShareableCache(fileName, json).getOrThrow()
+                    archive to uri
+                }
+            }
+            _backupOperationState.value = BackupOperationState.Idle
+            result.fold(
+                onSuccess = { (archive, uri) ->
+                    _lastBackupStatusMessage.value = "Backup prepared for sharing (${archive.totalRecords} records)."
+                    onUriReady(uri, fileName)
+                },
+                onFailure = { err ->
+                    val msg = err.localizedMessage ?: "Could not prepare backup for sharing."
+                    _lastBackupStatusMessage.value = msg
+                    _feedbackMessage.value = msg
+                }
+            )
+        }
+    }
+
+    fun inspectBackupFileForRestore(sourceUri: Uri) {
+        if (!effectiveRole.value.isFullAdmin()) {
+            _feedbackMessage.value = "Only an Admin can restore workspace backups."
+            return
+        }
+        val repo = resolvedBackupRepo() ?: run {
+            _feedbackMessage.value = "Backup service unavailable."
+            return
+        }
+        if (_backupOperationState.value != BackupOperationState.Idle) return
+
+        viewModelScope.launch {
+            _backupOperationState.value = BackupOperationState.ParsingBackup
+            val result = withContext(Dispatchers.IO) {
+                repo.readBackupFromDocumentUri(sourceUri)
+            }
+            _backupOperationState.value = BackupOperationState.Idle
+            result.fold(
+                onSuccess = { archive ->
+                    _pendingRestorePreview.value = archive
+                },
+                onFailure = { err ->
+                    val msg = err.localizedMessage ?: "Selected file is not a valid Crochet Craft backup."
+                    _lastBackupStatusMessage.value = msg
+                    _feedbackMessage.value = msg
+                }
+            )
+        }
+    }
+
+    fun dismissRestorePreview() {
+        _pendingRestorePreview.value = null
+    }
+
+    fun confirmRestoreBackup(mode: RestoreMode, restorePreferences: Boolean) {
+        if (!effectiveRole.value.isFullAdmin()) {
+            _pendingRestorePreview.value = null
+            _feedbackMessage.value = "Only an Admin can restore workspace backups."
+            return
+        }
+        val archive = _pendingRestorePreview.value ?: return
+        val repo = resolvedBackupRepo() ?: run {
+            _feedbackMessage.value = "Backup service unavailable."
+            return
+        }
+        _pendingRestorePreview.value = null
+
+        viewModelScope.launch {
+            _backupOperationState.value = BackupOperationState.Restoring(
+                stage = "Preparing restore...",
+                processed = 0,
+                total = archive.totalRecords.coerceAtLeast(1)
+            )
+            val result = withContext(Dispatchers.IO) {
+                repo.restoreBackupArchive(
+                    archive = archive,
+                    mode = mode,
+                    restorePreferences = restorePreferences
+                ) { progress ->
+                    _backupOperationState.value = BackupOperationState.Restoring(
+                        stage = progress.stage,
+                        processed = progress.processedOps,
+                        total = progress.totalOps
+                    )
+                }
+            }
+            _backupOperationState.value = BackupOperationState.Idle
+            result.fold(
+                onSuccess = { summary ->
+                    val parts = buildList {
+                        if (summary.createdCount > 0) add("${summary.createdCount} added")
+                        if (summary.updatedCount > 0) add("${summary.updatedCount} updated")
+                        if (summary.deletedCount > 0) add("${summary.deletedCount} cleared")
+                        if (summary.skippedCount > 0) add("${summary.skippedCount} skipped")
+                        if (summary.restoredPreferences) add("settings restored")
+                    }
+                    val detail = if (parts.isEmpty()) "no changes needed" else parts.joinToString(", ")
+                    val msg = "Restore complete: $detail."
+                    _lastBackupStatusMessage.value = msg
+                    _feedbackMessage.value = msg
+                },
+                onFailure = { err ->
+                    val msg = err.localizedMessage ?: "Restore failed. Verify Admin access and connection."
+                    _lastBackupStatusMessage.value = msg
+                    _feedbackMessage.value = msg
+                }
             )
         }
     }

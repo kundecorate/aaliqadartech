@@ -2047,6 +2047,193 @@ test("Role Activation Codes: Admin issuance, hashed storage, single-use atomic c
   await assertSucceeds(adminDb.doc(`role_activation_codes/${freshDispCodeHash}`).delete());
 });
 
+test("Toy Photo Sync: allows synced Base64 data URI up to 250KB, partial photoUri sync, and multi-Admin reads for Team & Child Artisans", async () => {
+  const now = new Date(Date.now() - 5000);
+  const mainAdminUid = "main_admin_photo";
+  const secondAdminUid = "second_admin_photo";
+  const orderMgrUid = "order_mgr_photo";
+  const dispatcherUid = "dispatcher_photo";
+  const childArtisanUid = "child_artisan_photo";
+  const outsiderUid = "outsider_photo";
 
+  const mainAdminDb = testEnv
+    .authenticatedContext(mainAdminUid, { email: "kundecorate@gmail.com", email_verified: true })
+    .firestore();
+  const secondAdminDb = testEnv
+    .authenticatedContext(secondAdminUid, { email: "coadmin@example.com", email_verified: true })
+    .firestore();
+  const orderMgrDb = testEnv
+    .authenticatedContext(orderMgrUid, { email: "mgr@example.com", email_verified: true })
+    .firestore();
+  const dispatcherDb = testEnv
+    .authenticatedContext(dispatcherUid, { email: "disp@example.com", email_verified: true })
+    .firestore();
+  const childDb = testEnv
+    .authenticatedContext(childArtisanUid, { email: "artisan@example.com", email_verified: true })
+    .firestore();
+  const outsiderDb = testEnv
+    .authenticatedContext(outsiderUid, { email: "outsider@example.com", email_verified: true })
+    .firestore();
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc(`users/${mainAdminUid}`).set({
+      userId: mainAdminUid,
+      displayName: "Main Admin",
+      email: "kundecorate@gmail.com",
+      role: "ADMIN",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.doc(`users/${secondAdminUid}`).set({
+      userId: secondAdminUid,
+      displayName: "Co-Admin",
+      email: "coadmin@example.com",
+      role: "ADMIN",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.doc(`users/${orderMgrUid}`).set({
+      userId: orderMgrUid,
+      displayName: "Order Manager",
+      email: "mgr@example.com",
+      role: "ORDER_MANAGER",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.doc(`users/${dispatcherUid}`).set({
+      userId: dispatcherUid,
+      displayName: "Dispatcher",
+      email: "disp@example.com",
+      role: "DISPATCHER",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.doc(`app_config/workspace`).set({
+      ownerUid: mainAdminUid,
+      ownerEmail: "kundecorate@gmail.com",
+      updatedAt: now,
+    });
+    await db.doc(`artisan_sessions/${childArtisanUid}`).set({
+      childUid: childArtisanUid,
+      motherUid: mainAdminUid,
+      artisanId: "art_photo_1",
+      artisanName: "Fatima",
+      linkCode: "CCPHOTO1",
+      childEmail: "artisan@example.com",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
 
+  const syncedDataUri = "data:image/jpeg;base64," + "A".repeat(4000);
+  const oversizedDataUri = "data:image/jpeg;base64," + "A".repeat(250001);
+
+  // Main Admin creates toy with synced Base64 photo (> 500 chars)
+  await assertSucceeds(
+    mainAdminDb.doc(`users/${mainAdminUid}/toys/toy_main_photo`).set({
+      userId: mainAdminUid,
+      toyName: "Synced Bunny",
+      toyCode: "SYBUN1",
+      price: 550,
+      photoUri: syncedDataUri,
+      height: 18,
+      heightUnit: "cm",
+      width: 12,
+      widthUnit: "cm",
+      categoryId: "cat_1",
+      categoryName: "Dolls",
+      materialsUsed: [],
+      totalMaterialCost: 0,
+      recordedByUid: mainAdminUid,
+      recordedByName: "Main Admin",
+      recordedByRole: "ADMIN",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Co-Admin creates toy under own workspace with synced photo
+  await assertSucceeds(
+    secondAdminDb.doc(`users/${secondAdminUid}/toys/toy_coadmin_photo`).set({
+      userId: secondAdminUid,
+      toyName: "CoAdmin Giraffe",
+      toyCode: "CAGIR1",
+      price: 680,
+      photoUri: syncedDataUri,
+      height: 22,
+      heightUnit: "cm",
+      width: 10,
+      widthUnit: "cm",
+      categoryId: "cat_1",
+      categoryName: "Dolls",
+      materialsUsed: [],
+      totalMaterialCost: 0,
+      recordedByUid: secondAdminUid,
+      recordedByName: "Co-Admin",
+      recordedByRole: "ADMIN",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Oversized photo (> 250,000 bytes) is rejected
+  await assertFails(
+    mainAdminDb.doc(`users/${mainAdminUid}/toys/toy_oversized`).set({
+      userId: mainAdminUid,
+      toyName: "Too Big",
+      toyCode: "BIG01",
+      price: 300,
+      photoUri: oversizedDataUri,
+      height: 10,
+      heightUnit: "cm",
+      width: 8,
+      widthUnit: "cm",
+      categoryId: "cat_1",
+      categoryName: "Dolls",
+      materialsUsed: [],
+      totalMaterialCost: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Partial photo-sync update succeeds for Admin/Order Manager and fails for Dispatcher/Child
+  await assertSucceeds(
+    secondAdminDb.doc(`users/${mainAdminUid}/toys/toy_main_photo`).update({
+      photoUri: "data:image/jpeg;base64," + "B".repeat(2500),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    dispatcherDb.doc(`users/${mainAdminUid}/toys/toy_main_photo`).update({
+      photoUri: syncedDataUri,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    childDb.doc(`users/${mainAdminUid}/toys/toy_main_photo`).update({
+      photoUri: syncedDataUri,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Active Child Artisan & Mother Team Members CAN read ALL toys (including toys created by ANY Admin)
+  const childAllToys = await assertSucceeds(childDb.collectionGroup("toys").get());
+  if (childAllToys.size !== 2) {
+    throw new Error(`Expected Child Artisan to see 2 toys across Admins, got ${childAllToys.size}`);
+  }
+  const mgrAllToys = await assertSucceeds(orderMgrDb.collectionGroup("toys").get());
+  if (mgrAllToys.size !== 2) {
+    throw new Error(`Expected Order Manager to see 2 toys across Admins, got ${mgrAllToys.size}`);
+  }
+  const dispAllToys = await assertSucceeds(dispatcherDb.collectionGroup("toys").get());
+  if (dispAllToys.size !== 2) {
+    throw new Error(`Expected Dispatcher to see 2 toys across Admins, got ${dispAllToys.size}`);
+  }
+
+  // Outsider / unactivated user is STILL strictly denied
+  await assertFails(outsiderDb.collectionGroup("toys").get());
+  await assertFails(outsiderDb.doc(`users/${mainAdminUid}/toys/toy_main_photo`).get());
+});

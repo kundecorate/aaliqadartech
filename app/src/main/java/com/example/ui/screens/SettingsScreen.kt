@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
@@ -7,6 +11,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,37 +31,53 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SettingsBrightness
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -69,26 +92,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.BackupArchive
+import com.example.data.RestoreMode
 import com.example.model.AppColorPalette
 import com.example.model.ArtisanChildSession
 import com.example.model.ArtisanPaymentCollection
@@ -100,6 +119,7 @@ import com.example.model.ProgressEventStatus
 import com.example.model.ThemeMode
 import com.example.model.UserProfile
 import com.example.model.UserRole
+import com.example.model.formatDate
 import com.example.security.PinActionResult
 import com.example.security.PinSecurityState
 import com.example.ui.auth.ChangePinDialog
@@ -111,7 +131,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.previewColors
-import androidx.compose.material.icons.filled.Schedule
+import com.example.viewmodel.BackupOperationState
 
 private data class PermissionCapability(
     val label: String,
@@ -137,6 +157,16 @@ fun SettingsScreen(
     isSubmitting: Boolean,
     pinSecurityState: PinSecurityState,
     isPinBusy: Boolean,
+    workspaceRecordCount: Int = 0,
+    backupOperationState: BackupOperationState = BackupOperationState.Idle,
+    pendingRestorePreview: BackupArchive? = null,
+    lastBackupStatusMessage: String? = null,
+    defaultBackupFileNameProvider: () -> String = { "crochet_craft_backup.json" },
+    onExportBackupToUri: (Uri, Boolean) -> Unit = { _, _ -> },
+    onShareBackupArchive: (Boolean, (Uri, String) -> Unit) -> Unit = { _, _ -> },
+    onInspectBackupUri: (Uri) -> Unit = {},
+    onConfirmRestoreBackup: (RestoreMode, Boolean) -> Unit = { _, _ -> },
+    onDismissRestorePreview: () -> Unit = {},
     onChangePin: (currentPin: String, newPin: String, confirmPin: String, onResult: (PinActionResult) -> Unit) -> Unit,
     onLockAppNow: () -> Unit,
     onUpdateDisplayName: (String, () -> Unit) -> Unit,
@@ -148,6 +178,7 @@ fun SettingsScreen(
     onOpenArtisansTab: () -> Unit,
     onSignOutRequested: () -> Unit
 ) {
+    val context = LocalContext.current
     var showEditNameDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
     var pendingRoleChange by remember { mutableStateOf<Pair<UserProfile, UserRole>?>(null) }
@@ -159,6 +190,24 @@ fun SettingsScreen(
     var childSyncExpanded by rememberSaveable { mutableStateOf(false) }
     var scheduleExpanded by rememberSaveable { mutableStateOf(false) }
     var appearanceExpanded by rememberSaveable { mutableStateOf(false) }
+    var backupExpanded by rememberSaveable { mutableStateOf(false) }
+    var includePrefsInBackup by rememberSaveable { mutableStateOf(true) }
+
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            onExportBackupToUri(uri, includePrefsInBackup)
+        }
+    }
+
+    val openBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onInspectBackupUri(uri)
+        }
+    }
 
     val activeChildCount = remember(childSessions) { childSessions.count { it.active } }
     val pendingVerificationCount = remember(collections, progressEvents) {
@@ -177,7 +226,8 @@ fun SettingsScreen(
             PermissionCapability("Verify Child Payments & Progress", "Approve/reject pending Child payment & progress submissions", effectiveRole.canVerifyCollections()),
             PermissionCapability("Reports & PDF / Excel Export", "Generate analytics and export files", effectiveRole.canExportReports()),
             PermissionCapability("Delete Master & Dispatch Records", "Remove toys, artisans, dispatches, or collections", effectiveRole.canDeleteRecords()),
-            PermissionCapability("Admin & Role Configuration", "Assign team roles and manage safeguards", effectiveRole.canManageConfiguration())
+            PermissionCapability("Admin & Role Configuration", "Assign team roles and manage safeguards", effectiveRole.canManageConfiguration()),
+            PermissionCapability("Workspace Backup & Restore (Admin)", "Export & restore full JSON snapshots of workspace data", effectiveRole.isFullAdmin())
         )
     }
 
@@ -697,6 +747,190 @@ fun SettingsScreen(
                 }
             }
 
+            // 5B. Workspace Backup & Restore (Admin Only, Collapsible)
+            if (effectiveRole.isFullAdmin()) {
+                item {
+                    val isBackupBusy = backupOperationState != BackupOperationState.Idle
+                    CollapsibleSettingsCapsule(
+                        title = "Backup & Restore",
+                        subtitle = "$workspaceRecordCount workspace records • JSON snapshot",
+                        icon = Icons.Default.Backup,
+                        expanded = backupExpanded,
+                        onToggle = { backupExpanded = !backupExpanded },
+                        capsuleBorder = capsuleBorder,
+                        cardTestTag = "settings_backup_restore_card",
+                        trailingBadge = {
+                            StatusBadge(
+                                text = "Admin",
+                                color = SuccessGreen
+                            )
+                        }
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Security,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Exports categories, materials, toys (with synced photos), artisans (KYC/bank), orders, assignments, reminders, collections, progress logs, dispatches, and calculations. Activation codes, device links, and PINs are never exported.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = !isBackupBusy) {
+                                    includePrefsInBackup = !includePrefsInBackup
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = includePrefsInBackup,
+                                onCheckedChange = { if (!isBackupBusy) includePrefsInBackup = it },
+                                modifier = Modifier.testTag("backup_include_prefs_checkbox")
+                            )
+                            Text(
+                                text = "Include theme, palette & reminder schedule settings",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        if (isBackupBusy) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                when (backupOperationState) {
+                                    is BackupOperationState.Exporting -> {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                        Text(
+                                            text = "Preparing workspace backup...",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    is BackupOperationState.ParsingBackup -> {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                        Text(
+                                            text = "Validating backup file...",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    is BackupOperationState.Restoring -> {
+                                        val progressFraction = if (backupOperationState.total > 0) {
+                                            (backupOperationState.processed.toFloat() / backupOperationState.total.toFloat())
+                                                .coerceIn(0f, 1f)
+                                        } else 0f
+                                        LinearProgressIndicator(
+                                            progress = { progressFraction },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Text(
+                                            text = "${backupOperationState.stage} (${backupOperationState.processed}/${backupOperationState.total})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    BackupOperationState.Idle -> Unit
+                                }
+                            }
+                        }
+
+                        if (!lastBackupStatusMessage.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = lastBackupStatusMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .padding(10.dp)
+                                        .testTag("backup_last_status_text")
+                                )
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    createBackupLauncher.launch(defaultBackupFileNameProvider())
+                                },
+                                enabled = !isBackupBusy && !isSubmitting,
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("settings_export_backup_button")
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Save Backup (.json)")
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    onShareBackupArchive(includePrefsInBackup) { shareUri, fileName ->
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/json"
+                                            putExtra(Intent.EXTRA_STREAM, shareUri)
+                                            putExtra(Intent.EXTRA_SUBJECT, "Crochet Craft Backup - $fileName")
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share Workspace Backup"))
+                                    }
+                                },
+                                enabled = !isBackupBusy && !isSubmitting,
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("settings_share_backup_button")
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Share Backup")
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                enabled = !isBackupBusy && !isSubmitting,
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("settings_restore_backup_button")
+                            ) {
+                                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Restore Backup")
+                            }
+                        }
+                    }
+                }
+            }
+
             // 6. About (Unchanged — always visible, non-collapsible)
             item {
                 Card(
@@ -725,7 +959,7 @@ fun SettingsScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "${stringResource(R.string.app_name)} • v${BuildConfig.VERSION_NAME}",
+                                    text = "${stringResource(R.string.app_name)} • v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -833,6 +1067,256 @@ fun SettingsScreen(
             onDismiss = { showChangePinDialog = false }
         )
     }
+
+    pendingRestorePreview?.let { archive ->
+        RestorePreviewConfirmationDialog(
+            archive = archive,
+            onConfirm = { mode, restorePrefs ->
+                onConfirmRestoreBackup(mode, restorePrefs)
+            },
+            onDismiss = onDismissRestorePreview
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RestorePreviewConfirmationDialog(
+    archive: BackupArchive,
+    onConfirm: (RestoreMode, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedMode by remember { mutableStateOf(RestoreMode.MERGE) }
+    var restorePrefs by remember { mutableStateOf(archive.preferences != null) }
+
+    val counts = remember(archive) {
+        listOf(
+            "Categories" to archive.categories.size,
+            "Materials" to archive.materials.size,
+            "Toys" to archive.toys.size,
+            "Artisans" to archive.artisans.size,
+            "Orders" to archive.orders.size,
+            "Assignments" to archive.assignments.size,
+            "Reminders" to archive.dispatchReminders.size,
+            "Collections" to archive.artisanCollections.size,
+            "Progress Logs" to archive.progressEvents.size,
+            "Dispatches" to archive.dispatches.size,
+            "Calculations" to archive.materialCalculations.size
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Restore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text("Confirm Backup Restore")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Backup Snapshot • ${archive.totalRecords} records",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Exported: ${formatDate(archive.exportedAtMillis)}" +
+                                if (archive.appVersionName.isNotBlank()) " • v${archive.appVersionName}" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (archive.exportedByEmail.isNotBlank()) {
+                            Text(
+                                text = "By: ${archive.exportedByEmail}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    counts.forEach { (label, count) ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (count > 0) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                            }
+                        ) {
+                            Text(
+                                text = "$label: $count",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                Text(
+                    text = "Restore Mode",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                RestoreMode.entries.forEach { mode ->
+                    val isSelected = selectedMode == mode
+                    val isReplace = mode == RestoreMode.REPLACE
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = when {
+                            isSelected && isReplace -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+                            isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                        },
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = when {
+                                isSelected && isReplace -> MaterialTheme.colorScheme.error
+                                isSelected -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { selectedMode = mode }
+                            .testTag("restore_mode_${mode.name.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = { selectedMode = mode }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (isReplace && isSelected) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                                Text(
+                                    text = mode.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (selectedMode == RestoreMode.REPLACE) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Warning: Existing workspace records not in this backup will be permanently deleted before restoring.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+
+                if (archive.preferences != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { restorePrefs = !restorePrefs },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = restorePrefs,
+                            onCheckedChange = { restorePrefs = it },
+                            modifier = Modifier.testTag("restore_preferences_checkbox")
+                        )
+                        Text(
+                            text = "Also restore theme, palette & reminder schedule",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(selectedMode, restorePrefs) },
+                colors = if (selectedMode == RestoreMode.REPLACE) {
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                } else {
+                    ButtonDefaults.buttonColors()
+                },
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag("confirm_restore_backup_button")
+            ) {
+                Text(
+                    if (selectedMode == RestoreMode.REPLACE) "Replace & Restore" else "Merge Backup"
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable

@@ -70,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.BackupRestoreRepository
 import com.example.data.ChildSyncRepository
 import com.example.data.CrochetCraftRepository
 import com.example.data.NetworkStatusObserver
@@ -127,7 +128,9 @@ fun MainAppShell(currentUserId: String) {
                     currentUserId = currentUserId,
                     pinSecurityCoordinator = createPinSecurityCoordinator(app, currentUserId),
                     activationRateLimiter = createActivationRateLimiter(app, currentUserId),
-                    adminIssuedCodeCache = AdminIssuedCodeCache(app)
+                    adminIssuedCodeCache = AdminIssuedCodeCache(app),
+                    appContext = app,
+                    backupRestoreRepository = BackupRestoreRepository(app)
                 )
             }
         }
@@ -177,6 +180,9 @@ fun MainAppShell(currentUserId: String) {
     val reportFilters by viewModel.reportFilters.collectAsStateWithLifecycle()
     val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
     val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val backupOperationState by viewModel.backupOperationState.collectAsStateWithLifecycle()
+    val pendingRestorePreview by viewModel.pendingRestorePreview.collectAsStateWithLifecycle()
+    val lastBackupStatusMessage by viewModel.lastBackupStatusMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(feedbackMessage) {
@@ -638,6 +644,19 @@ fun MainAppShell(currentUserId: String) {
                                     isSubmitting = isSubmitting,
                                     pinSecurityState = pinSecurityState,
                                     isPinBusy = isPinBusy,
+                                    workspaceRecordCount = categories.size + materials.size + toys.size +
+                                        artisans.size + orders.size + assignments.size +
+                                        dispatchReminders.size + collections.size + progressEvents.size +
+                                        dispatches.size + savedCalculations.size,
+                                    backupOperationState = backupOperationState,
+                                    pendingRestorePreview = pendingRestorePreview,
+                                    lastBackupStatusMessage = lastBackupStatusMessage,
+                                    defaultBackupFileNameProvider = viewModel::defaultBackupFileName,
+                                    onExportBackupToUri = viewModel::exportBackupToUri,
+                                    onShareBackupArchive = viewModel::shareBackupArchive,
+                                    onInspectBackupUri = viewModel::inspectBackupFileForRestore,
+                                    onConfirmRestoreBackup = viewModel::confirmRestoreBackup,
+                                    onDismissRestorePreview = viewModel::dismissRestorePreview,
                                     onChangePin = viewModel::changePin,
                                     onLockAppNow = viewModel::lockAppNow,
                                     onUpdateDisplayName = viewModel::updateDisplayName,
