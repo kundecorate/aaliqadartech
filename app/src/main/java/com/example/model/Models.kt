@@ -112,11 +112,60 @@ data class UserProfile(
     val displayName: String = "",
     val email: String = "",
     val role: String = UserRole.ORDER_MANAGER.name,
+    val activationCodeHash: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     @get:Exclude
     val roleEnum: UserRole get() = UserRole.fromRaw(role)
+}
+
+enum class ActivationCodeStatus(val label: String) {
+    ACTIVE("Active"),
+    USED("Used"),
+    REVOKED("Revoked"),
+    EXPIRED("Expired");
+
+    companion object {
+        fun fromRaw(raw: String?): ActivationCodeStatus =
+            entries.firstOrNull { it.name == raw } ?: ACTIVE
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class RoleActivationCode(
+    @DocumentId val id: String = "",
+    val codeHash: String = "",
+    val codePreview: String = "",
+    val role: String = UserRole.ORDER_MANAGER.name,
+    val status: String = ActivationCodeStatus.ACTIVE.name,
+    val assignedEmail: String = "",
+    val issuedByUid: String = "",
+    val issuedByName: String = "",
+    val usedByUid: String = "",
+    val usedByEmail: String = "",
+    val usedAtMillis: Long = 0L,
+    val expiresAtMillis: Long = 0L,
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val roleEnum: UserRole get() = UserRole.fromRaw(role)
+
+    @get:Exclude
+    val isDeletable: Boolean
+        get() = status != ActivationCodeStatus.USED.name
+
+    fun effectiveStatus(nowMillis: Long = System.currentTimeMillis()): ActivationCodeStatus {
+        return when {
+            status == ActivationCodeStatus.REVOKED.name -> ActivationCodeStatus.REVOKED
+            status == ActivationCodeStatus.USED.name -> ActivationCodeStatus.USED
+            expiresAtMillis > 0L && expiresAtMillis <= nowMillis -> ActivationCodeStatus.EXPIRED
+            else -> ActivationCodeStatus.ACTIVE
+        }
+    }
 }
 
 @Keep
@@ -203,6 +252,7 @@ data class Artisan(
     val mobileNo: String = "",
     val itsNo: String = "",
     val panNo: String = "",
+    val aadharNumber: String = "",
     val accountHolderName: String = "",
     val bankName: String = "",
     val accountNo: String = "",
@@ -324,6 +374,8 @@ data class ArtisanLinkCode(
     val motherUid: String = "",
     val artisanId: String = "",
     val artisanName: String = "",
+    val artisanEmail: String = "",
+    val claimedByUid: String = "",
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

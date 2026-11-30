@@ -75,12 +75,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.Artisan
@@ -102,6 +104,8 @@ import com.example.model.formatInr
 import com.example.model.startOfDayMillis
 import com.example.ui.components.ActiveDispatchRemindersCard
 import com.example.ui.components.AppFormDialog
+import com.example.ui.components.BrandAttributionTagline
+import com.example.ui.components.CompactFormTextField
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ReadOnlyDispatchCalendarCard
@@ -650,11 +654,14 @@ fun ArtisanChildPortalScreen(
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = "Toy photos, bundle photos, and PDF receipts stay on the Mother Device to keep Child sync fast and lightweight.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Toy photos, bundle photos, and PDF receipts stay on the Mother Device to keep Child sync fast and lightweight.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            BrandAttributionTagline()
+                        }
                     }
                 }
             }
@@ -824,6 +831,39 @@ private fun ChildAssignedOrderCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier.testTag("child_order_toy_code_${asg.id}")
+                        ) {
+                            Text(
+                                text = "Toy Code: ${toy?.toyCode?.takeIf { it.isNotBlank() } ?: "—"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier.testTag("child_order_toy_price_${asg.id}")
+                        ) {
+                            Text(
+                                text = "Price: ${toy?.let { formatInr(it.price) } ?: "—"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 Surface(
@@ -943,7 +983,7 @@ private fun ChildAssignedOrderCard(
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
-                                text = "${toy.toyCode} • ${toy.height}${toy.heightUnit} × ${toy.width}${toy.widthUnit}",
+                                text = "${toy.height}${toy.heightUnit} × ${toy.width}${toy.widthUnit}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -1317,6 +1357,7 @@ private fun ChildPaymentSubmissionDialog(
     AppFormDialog(
         onDismissRequest = onDismiss,
         title = "Submit Payment (Needs Admin Verification)",
+        compact = true,
         confirmButton = {
             Button(
                 enabled = !isSubmitting,
@@ -1338,13 +1379,12 @@ private fun ChildPaymentSubmissionDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
+                CompactFormTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
-                    label = { Text("Amount Paid (₹) *") },
-                    placeholder = { Text("e.g. 250.00") },
-                    isError = amountErr != null,
-                    supportingText = amountErr?.let { { Text(it) } },
+                    label = "Amount Paid (₹) *",
+                    placeholder = "e.g. 250.00",
+                    errorText = amountErr,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Next
@@ -1352,15 +1392,20 @@ private fun ChildPaymentSubmissionDialog(
                     keyboardActions = KeyboardActions(
                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("child_payment_amount_input")
+                    inputModifier = Modifier.testTag("child_payment_amount_input")
                 )
                 DatePickerField(
                     label = "Payment Date *",
                     selectedMillis = dateMillis,
-                    onDateSelected = { dateMillis = startOfDayMillis(it) }
+                    onDateSelected = { dateMillis = startOfDayMillis(it) },
+                    compact = true
                 )
-                Text("Payment Mode *", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = "Payment Mode *",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1373,18 +1418,16 @@ private fun ChildPaymentSubmissionDialog(
                         )
                     }
                 }
-                OutlinedTextField(
+                CompactFormTextField(
                     value = remarks,
                     onValueChange = { remarks = it.take(300) },
-                    label = { Text("UPI Ref / Remarks") },
-                    placeholder = { Text("e.g. UPI Ref #482910") },
+                    label = "UPI Ref / Remarks",
+                    placeholder = "e.g. UPI Ref #482910",
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Done
                     ),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() })
                 )
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -1431,6 +1474,7 @@ private fun ChildProgressUpdateDialog(
     AppFormDialog(
         onDismissRequest = onDismiss,
         title = "Report Production Progress",
+        compact = true,
         confirmButton = {
             Button(
                 enabled = !isSubmitting,
@@ -1453,13 +1497,12 @@ private fun ChildProgressUpdateDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
+                CompactFormTextField(
                     value = qtyText,
                     onValueChange = { qtyText = it.filter(Char::isDigit) },
-                    label = { Text("Pieces Ready Now *") },
-                    placeholder = { Text("e.g. 5") },
-                    isError = qtyErr != null,
-                    supportingText = qtyErr?.let { { Text(it) } },
+                    label = "Pieces Ready Now *",
+                    placeholder = "e.g. 5",
+                    errorText = qtyErr,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Next
@@ -1467,21 +1510,18 @@ private fun ChildProgressUpdateDialog(
                     keyboardActions = KeyboardActions(
                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("child_progress_qty_input")
+                    inputModifier = Modifier.testTag("child_progress_qty_input")
                 )
-                OutlinedTextField(
+                CompactFormTextField(
                     value = note,
                     onValueChange = { note = it.take(300) },
-                    label = { Text("Note for Foundation Center") },
-                    placeholder = { Text("e.g. Ready for pickup tomorrow") },
+                    label = "Note for Foundation Center",
+                    placeholder = "e.g. Ready for pickup tomorrow",
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Done
                     ),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() })
                 )
     }
 }
@@ -1503,6 +1543,7 @@ fun PairChildDeviceDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.Link, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         title = "Pair as Artisan Child Device",
+        compact = true,
         confirmButton = {
             Button(
                 enabled = !isSubmitting,
@@ -1527,13 +1568,12 @@ fun PairChildDeviceDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 val focusManager = LocalFocusManager.current
-                OutlinedTextField(
+                CompactFormTextField(
                     value = code,
                     onValueChange = { code = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(12) },
-                    label = { Text("Artisan Link Code *") },
-                    placeholder = { Text("e.g. CC4K9M2P") },
-                    isError = codeErr != null,
-                    supportingText = codeErr?.let { { Text(it) } },
+                    label = "Artisan Link Code *",
+                    placeholder = "e.g. CC4K9M2P",
+                    errorText = codeErr,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Characters,
                         imeAction = ImeAction.Done
@@ -1547,8 +1587,7 @@ fun PairChildDeviceDialog(
                             }
                         }
                     ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("pair_child_code_input")
+                    inputModifier = Modifier.testTag("pair_child_code_input")
                 )
     }
 }

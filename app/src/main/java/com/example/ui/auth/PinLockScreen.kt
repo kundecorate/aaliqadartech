@@ -36,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
@@ -75,6 +76,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.security.PinActionResult
@@ -214,21 +216,21 @@ fun PinLockScreen(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 440.dp)
+                    .widthIn(max = 420.dp)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Header Security Pill
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -236,59 +238,110 @@ fun PinLockScreen(
                             imageVector = Icons.Default.Shield,
                             contentDescription = "System security protection",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "Crochet Craft Security Lock",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
                 }
 
-                // Active Google account badge
+                // Active Identity & Highlighted Role Card (email hidden for privacy & cleaner focus)
+                val cleanDisplayName = userDisplayName.ifBlank { "Signed-In User" }
+                val avatarInitials = remember(cleanDisplayName) {
+                    cleanDisplayName
+                        .trim()
+                        .split(Regex("\\s+"))
+                        .filter { it.isNotBlank() }
+                        .take(2)
+                        .joinToString("") { it.first().uppercaseChar().toString() }
+                        .ifBlank { "U" }
+                }
+                val identityGradient = Brush.horizontalGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        MaterialTheme.colorScheme.surface
+                    )
+                )
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
-                    modifier = Modifier.fillMaxWidth()
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pin_identity_card")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(identityGradient)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = userDisplayName.ifBlank { "Signed-In User" },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (userEmail.isNotBlank()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = userEmail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = avatarInitials,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary
                                 )
                             }
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = roleLabel,
-                                style = MaterialTheme.typography.labelSmall,
+                                text = cleanDisplayName,
+                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.5.sp),
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("pin_user_display_name")
                             )
+
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+                                modifier = Modifier.testTag("pin_highlighted_role_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AdminPanelSettings,
+                                        contentDescription = "Active role",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = roleLabel.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.5.sp,
+                                            letterSpacing = 0.7.sp
+                                        ),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -296,7 +349,7 @@ fun PinLockScreen(
                 // Lock Icon & Title
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Surface(
                         shape = CircleShape,
@@ -305,7 +358,15 @@ fun PinLockScreen(
                         } else {
                             MaterialTheme.colorScheme.primaryContainer
                         },
-                        modifier = Modifier.size(56.dp)
+                        border = BorderStroke(
+                            1.dp,
+                            if (isLockedOut) {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            }
+                        ),
+                        modifier = Modifier.size(52.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -316,7 +377,7 @@ fun PinLockScreen(
                                 } else {
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(25.dp)
                             )
                         }
                     }
@@ -329,7 +390,7 @@ fun PinLockScreen(
                             isLockedOut -> "PIN Entry Locked"
                             else -> "Enter 4-Digit PIN"
                         },
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center
                     )
@@ -337,7 +398,7 @@ fun PinLockScreen(
                     Text(
                         text = when {
                             isSetupMode && setupStep == SetupStep.CREATE ->
-                                "Set a personal 4-digit PIN required on app launch and after extended inactivity."
+                                "Set a personal 4-digit PIN required on launch and after inactivity."
                             isSetupMode && setupStep == SetupStep.CONFIRM ->
                                 "Re-enter the same 4 digits to enable lock protection."
                             isLockedOut ->
@@ -345,7 +406,7 @@ fun PinLockScreen(
                             else ->
                                 "Enter your 4-digit security PIN to unlock Crochet Craft."
                         },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
@@ -487,7 +548,7 @@ fun PinLockScreen(
             title = { Text("Reset Forgotten PIN") },
             text = {
                 Text(
-                    "Verify your identity by signing in again with your Google account (${userEmail.ifBlank { "active account" }}). Once verified, you can create a new 4-digit PIN."
+                    "Verify your identity by signing in again with your linked Google account. Once verified, you can create a new 4-digit PIN."
                 )
             },
             confirmButton = {
@@ -850,11 +911,16 @@ private fun PinDigitButton(
         onClick = onClick,
         enabled = enabled,
         colors = IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
         ),
         modifier = Modifier
             .size(64.dp)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+                shape = CircleShape
+            )
             .testTag("pin_key_$digit")
             .semantics { contentDescription = "PIN digit $digit" }
     ) {

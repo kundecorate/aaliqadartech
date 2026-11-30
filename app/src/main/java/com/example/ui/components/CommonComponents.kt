@@ -110,12 +110,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.PlayfairDisplayFontFamily
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -138,20 +142,15 @@ import java.io.File
 fun CrochetTopBar(
     title: String,
     isOnline: Boolean,
-    actualRole: UserRole,
     effectiveRole: UserRole,
     themeMode: ThemeMode,
     isChildMode: Boolean = false,
-    onSelectPreviewRole: (UserRole?) -> Unit,
-    onPairChildRequested: () -> Unit = {},
     onOpenMaterialCalc: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onLockAppNow: () -> Unit = {},
     onCycleThemeMode: () -> Unit,
     onSignOutRequested: () -> Unit
 ) {
-    var roleMenuExpanded by remember { mutableStateOf(false) }
-
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.background,
@@ -185,86 +184,27 @@ fun CrochetTopBar(
                             color = if (isOnline) SuccessGreen else WarningAmber
                         )
                     }
-                    Box {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.clickable(enabled = !isChildMode) {
-                                roleMenuExpanded = true
-                            }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.testTag("top_bar_role_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AdminPanelSettings,
-                                    contentDescription = "Active role",
-                                    modifier = Modifier.size(12.dp),
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Text(
-                                    text = when {
-                                        isChildMode -> "Artisan Child"
-                                        actualRole == UserRole.ADMIN && effectiveRole != UserRole.ADMIN ->
-                                            "${effectiveRole.displayName} (Preview)"
-                                        else -> effectiveRole.displayName
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                        if (!isChildMode) {
-                            DropdownMenu(
-                                expanded = roleMenuExpanded,
-                                onDismissRequest = { roleMenuExpanded = false }
-                            ) {
-                                if (actualRole == UserRole.ADMIN) {
-                                    UserRole.entries.forEach { role ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Column {
-                                                    Text(
-                                                        text = if (role == UserRole.ADMIN) "${role.displayName} (Full Rights)" else "${role.displayName} (UI Preview)",
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                    Text(
-                                                        role.description,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                            },
-                                            onClick = {
-                                                roleMenuExpanded = false
-                                                onSelectPreviewRole(if (role == UserRole.ADMIN) null else role)
-                                            }
-                                        )
-                                    }
-                                }
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(
-                                                text = "Pair as Artisan Child Device",
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Text(
-                                                text = "Link this Android device to a Mother App using an Artisan Link Code",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    },
-                                    onClick = {
-                                        roleMenuExpanded = false
-                                        onPairChildRequested()
-                                    }
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.AdminPanelSettings,
+                                contentDescription = "Active role",
+                                modifier = Modifier.size(12.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = if (isChildMode) "Artisan" else effectiveRole.displayName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         }
                     }
                 }
@@ -283,16 +223,18 @@ fun CrochetTopBar(
                 )
             }
             if (!isChildMode) {
-                IconButton(
-                    onClick = onOpenMaterialCalc,
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag("top_bar_material_calc_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Calculate,
-                        contentDescription = "Material Calculation"
-                    )
+                if (effectiveRole.canManageMasterData()) {
+                    IconButton(
+                        onClick = onOpenMaterialCalc,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("top_bar_material_calc_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Calculate,
+                            contentDescription = "Material Calculation"
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onOpenSettings,
@@ -383,33 +325,101 @@ fun DatePickerField(
     selectedMillis: Long,
     onDateSelected: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    errorMessage: String? = null
+    errorMessage: String? = null,
+    compact: Boolean = false
 ) {
     var showPicker by remember { mutableStateOf(false) }
 
-    Column(modifier = modifier) {
-        OutlinedTextField(
-            value = formatDate(selectedMillis),
-            onValueChange = {},
-            readOnly = true,
-            label = { Text(label) },
-            isError = errorMessage != null,
-            trailingIcon = {
-                IconButton(onClick = { showPicker = true }) {
-                    Icon(Icons.Default.CalendarMonth, contentDescription = "Pick $label")
-                }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { showPicker = true }
-        )
-        if (errorMessage != null) {
+    if (compact) {
+        val borderColor = if (errorMessage != null) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+        }
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Text(
-                text = errorMessage,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp)
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = if (errorMessage != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, borderColor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .height(48.dp)
+                    .clickable { showPicker = true }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = formatDate(selectedMillis),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { showPicker = true },
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = "Pick $label",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            if (errorMessage != null) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
+        }
+    } else {
+        Column(modifier = modifier) {
+            OutlinedTextField(
+                value = formatDate(selectedMillis),
+                onValueChange = {},
+                readOnly = true,
+                label = { Text(label) },
+                isError = errorMessage != null,
+                trailingIcon = {
+                    IconButton(onClick = { showPicker = true }) {
+                        Icon(Icons.Default.CalendarMonth, contentDescription = "Pick $label")
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showPicker = true }
+            )
+            if (errorMessage != null) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(start = 12.dp, top = 4.dp)
+                )
+            }
         }
     }
 
@@ -443,7 +453,8 @@ fun MediaPickerField(
     label: String,
     photoUri: String?,
     onPhotoSelected: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     val context = LocalContext.current
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -475,31 +486,42 @@ fun MediaPickerField(
         }
     }
 
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val previewSize = if (compact) 52.dp else 72.dp
+    val previewShape = RoundedCornerShape(if (compact) 12.dp else 14.dp)
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)
+    ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface
+            style = if (compact) {
+                MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)
+            } else {
+                MaterialTheme.typography.labelLarge
+            },
+            fontWeight = if (compact) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (compact) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
         ) {
             if (!photoUri.isNullOrBlank()) {
                 AsyncImage(
                     model = photoUri,
                     contentDescription = label,
                     modifier = Modifier
-                        .size(72.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)),
+                        .size(previewSize)
+                        .clip(previewShape)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, previewShape),
                     contentScale = ContentScale.Crop
                 )
             } else {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = previewShape,
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(72.dp)
+                    modifier = Modifier.size(previewSize)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -510,7 +532,7 @@ fun MediaPickerField(
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
@@ -746,6 +768,120 @@ fun CompactSearchField(
     }
 }
 
+@Composable
+fun CompactFormTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    inputModifier: Modifier = Modifier,
+    surfaceModifier: Modifier = Modifier,
+    errorText: String? = null,
+    supportingText: String? = null,
+    readOnly: Boolean = false,
+    enabled: Boolean = true,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    trailingContent: (@Composable () -> Unit)? = null
+) {
+    val borderColor = when {
+        errorText != null -> MaterialTheme.colorScheme.error
+        !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+    }
+    val containerColor = if (enabled) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+    }
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            fontWeight = FontWeight.SemiBold,
+            color = if (errorText != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = containerColor,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = surfaceModifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .height(48.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (readOnly || !enabled) {
+                        Text(
+                            text = value.ifEmpty { placeholder },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = when {
+                                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                value.isEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        if (value.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = value,
+                            onValueChange = onValueChange,
+                            singleLine = true,
+                            keyboardOptions = keyboardOptions,
+                            keyboardActions = keyboardActions,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = inputModifier
+                                .fillMaxWidth()
+                                .bringIntoViewOnIme()
+                        )
+                    }
+                }
+                if (trailingContent != null) {
+                    trailingContent()
+                }
+            }
+        }
+        val helper = errorText ?: supportingText
+        if (helper != null) {
+            Text(
+                text = helper,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (errorText != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp)
+            )
+        }
+    }
+}
+
 /**
  * Ensures focused input fields stay visible above the soft keyboard / number pad
  * when focused, when the IME animates/snaps open, and on every keystroke while typing.
@@ -818,6 +954,7 @@ class AppModalOverlayEntry(
     icon: (@Composable () -> Unit)?,
     confirmButton: @Composable () -> Unit,
     dismissButton: (@Composable () -> Unit)?,
+    compact: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     var onDismissRequest by mutableStateOf(onDismissRequest)
@@ -825,6 +962,7 @@ class AppModalOverlayEntry(
     var icon by mutableStateOf(icon)
     var confirmButton by mutableStateOf(confirmButton)
     var dismissButton by mutableStateOf(dismissButton)
+    var compact by mutableStateOf(compact)
     var content by mutableStateOf(content)
 }
 
@@ -848,6 +986,7 @@ fun AppModalOverlayHost(content: @Composable () -> Unit) {
                     confirmButton = entry.confirmButton,
                     dismissButton = entry.dismissButton,
                     showScrim = true,
+                    compact = entry.compact,
                     content = entry.content
                 )
             }
@@ -871,6 +1010,7 @@ fun AppFormDialog(
     icon: (@Composable () -> Unit)? = null,
     confirmButton: @Composable () -> Unit,
     dismissButton: (@Composable () -> Unit)? = null,
+    compact: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val host = LocalAppModalHost.current
@@ -882,6 +1022,7 @@ fun AppFormDialog(
                 icon = icon,
                 confirmButton = confirmButton,
                 dismissButton = dismissButton,
+                compact = compact,
                 content = content
             )
         }
@@ -891,6 +1032,7 @@ fun AppFormDialog(
             entry.icon = icon
             entry.confirmButton = confirmButton
             entry.dismissButton = dismissButton
+            entry.compact = compact
             entry.content = content
         }
         DisposableEffect(host, entry) {
@@ -922,6 +1064,7 @@ fun AppFormDialog(
                 confirmButton = confirmButton,
                 dismissButton = dismissButton,
                 showScrim = false,
+                compact = compact,
                 content = content
             )
         }
@@ -960,19 +1103,23 @@ fun FormHeaderBanner(
 @Composable
 fun FormSectionHeader(
     title: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(if (compact) 8.dp else 10.dp),
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
         modifier = modifier.fillMaxWidth()
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
+            style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            modifier = Modifier.padding(
+                horizontal = if (compact) 10.dp else 12.dp,
+                vertical = if (compact) 5.dp else 8.dp
+            )
         )
     }
 }
@@ -985,8 +1132,16 @@ private fun AppModalDialogSurface(
     confirmButton: @Composable () -> Unit,
     dismissButton: (@Composable () -> Unit)?,
     showScrim: Boolean,
+    compact: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val outerHorizontal = if (compact) 12.dp else 20.dp
+    val outerVertical = if (compact) 8.dp else 12.dp
+    val contentHorizontal = if (compact) 16.dp else 24.dp
+    val headerVertical = if (compact) 10.dp else 16.dp
+    val sectionGap = if (compact) 8.dp else 14.dp
+    val fieldSpacing = if (compact) 6.dp else 10.dp
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1005,11 +1160,11 @@ private fun AppModalDialogSurface(
                 .fillMaxSize()
                 .systemBarsPadding()
                 .imePadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = outerHorizontal, vertical = outerVertical),
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(if (compact) 20.dp else 24.dp),
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 6.dp,
                 shadowElevation = 8.dp,
@@ -1025,19 +1180,19 @@ private fun AppModalDialogSurface(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 16.dp)
+                        .padding(bottom = if (compact) 10.dp else 16.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.primaryContainer)
-                            .padding(horizontal = 24.dp, vertical = 16.dp)
+                            .padding(horizontal = contentHorizontal, vertical = headerVertical)
                     ) {
                         if (icon != null) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 8.dp),
+                                    .padding(bottom = if (compact) 4.dp else 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 icon()
@@ -1045,27 +1200,27 @@ private fun AppModalDialogSurface(
                         }
                         Text(
                             text = title,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(sectionGap))
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(horizontal = contentHorizontal),
+                        verticalArrangement = Arrangement.spacedBy(fieldSpacing),
                         content = content
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(sectionGap))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp),
+                            .padding(horizontal = contentHorizontal),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1099,3 +1254,40 @@ fun formatRecordedByLabel(
         else -> null
     }
 }
+
+@Composable
+fun BrandAttributionTagline(
+    centered: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start
+    val textAlign = if (centered) TextAlign.Center else TextAlign.Start
+    Column(
+        modifier = modifier,
+        horizontalAlignment = horizontalAlignment,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.about_brand_name),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFamily = PlayfairDisplayFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                lineHeight = 22.sp,
+                letterSpacing = 0.4.sp
+            ),
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = textAlign
+        )
+        Text(
+            text = stringResource(R.string.about_developed_by),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                lineHeight = 14.sp
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = textAlign
+        )
+    }
+}
+

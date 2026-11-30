@@ -195,23 +195,28 @@ class ChildSyncRepository(
 
             // Deactivate previous link code if present
             if (artisan.activeLinkCode.isNotBlank()) {
-                batch.update(
-                    linkCodesCol.document(artisan.activeLinkCode),
-                    mapOf("active" to false, "updatedAt" to FieldValue.serverTimestamp())
-                )
+                val prevRef = linkCodesCol.document(artisan.activeLinkCode)
+                if (prevRef.get().await().exists()) {
+                    batch.update(
+                        prevRef,
+                        mapOf("active" to false, "updatedAt" to FieldValue.serverTimestamp())
+                    )
+                }
             }
 
+            val linkPayload = mapOf<String, Any>(
+                "code" to newCode,
+                "motherUid" to motherUid,
+                "artisanId" to artisan.id,
+                "artisanName" to artisan.artisanName,
+                "claimedByUid" to "",
+                "active" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
             batch.set(
                 linkCodesCol.document(newCode),
-                mapOf(
-                    "code" to newCode,
-                    "motherUid" to motherUid,
-                    "artisanId" to artisan.id,
-                    "artisanName" to artisan.artisanName,
-                    "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                linkPayload
             )
             batch.update(
                 artisansCol(motherUid).document(artisan.id),
@@ -237,10 +242,13 @@ class ChildSyncRepository(
             val motherUid = artisan.userId.ifBlank { actorUid }
             val batch = db.batch()
             if (artisan.activeLinkCode.isNotBlank()) {
-                batch.update(
-                    linkCodesCol.document(artisan.activeLinkCode),
-                    mapOf("active" to false, "updatedAt" to FieldValue.serverTimestamp())
-                )
+                val prevRef = linkCodesCol.document(artisan.activeLinkCode)
+                if (prevRef.get().await().exists()) {
+                    batch.update(
+                        prevRef,
+                        mapOf("active" to false, "updatedAt" to FieldValue.serverTimestamp())
+                    )
+                }
             }
             batch.update(
                 artisansCol(motherUid).document(artisan.id),
@@ -273,12 +281,17 @@ class ChildSyncRepository(
             val childUid = requireUserId()
             val childEmail = (auth.currentUser?.email ?: "").take(150)
             require(cleanCode.matches(Regex("^CC[A-Z0-9]{6,10}$"))) {
-                "Enter a valid Link Code (e.g. CC4K9M2P)"
+                "Enter a valid Activation Code (e.g. CC4K9M2P)"
             }
-            val codeSnap = linkCodesCol.document(cleanCode).get().await()
-            val link = codeSnap.toObject(ArtisanLinkCode::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                ?: throw IllegalArgumentException("Link code not found. Ask your foundation Admin to generate a code.")
-            require(link.active) { "This link code has been revoked or rotated." }
+            val linkSnap = linkCodesCol.document(cleanCode).get().await()
+            val link = linkSnap.toObject(ArtisanLinkCode::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: throw IllegalArgumentException("Activation code not found. Check the code with your Admin or Coordinator.")
+            require(link.active) { "This Artisan activation code has been revoked or rotated." }
+            if (link.claimedByUid.isNotBlank() && link.claimedByUid != childUid) {
+                throw IllegalArgumentException(
+                    "This Artisan activation code is already linked to another Google account. Ask your Admin to rotate the code if switching devices."
+                )
+            }
 
             val sessionPayload = mapOf(
                 "childUid" to childUid,
@@ -291,7 +304,35 @@ class ChildSyncRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            sessionsCol.document(childUid).set(sessionPayload).await()
+            val attemptRef = db.collection("activation_attempts").document(childUid)
+            val attemptExists = try {
+                attemptRef.get().await().exists()
+            } catch (_: Exception) {
+                false
+            }
+            val batch = db.batch()
+            if (link.claimedByUid != childUid) {
+                batch.update(
+                    linkCodesCol.document(cleanCode),
+                    mapOf(
+                        "claimedByUid" to childUid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.set(sessionsCol.document(childUid), sessionPayload)
+            if (attemptExists) {
+                batch.update(
+                    attemptRef,
+                    mapOf(
+                        "failedAttempts" to 0,
+                        "lockoutTier" to 0,
+                        "lockedUntilMillis" to 0L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
 
             Result.success(
                 ArtisanChildSession(

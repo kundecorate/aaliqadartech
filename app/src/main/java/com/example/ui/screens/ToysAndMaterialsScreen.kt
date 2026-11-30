@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -73,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -83,6 +85,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.MaterialItem
@@ -94,6 +97,7 @@ import com.example.model.Validators
 import com.example.model.formatInr
 import com.example.ui.components.AppFormDialog
 import com.example.ui.components.ColorSwatchDot
+import com.example.ui.components.CompactFormTextField
 import com.example.ui.components.CompactSearchField
 import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.EmptyStateCard
@@ -396,8 +400,9 @@ fun ToysAndMaterialsScreen(
         MaterialFormDialog(
             editingMaterial = editingMaterial,
             isSubmitting = isSubmitting,
-            onSave = { colourName, colourCode, grams, amt ->
+            onSave = { colourName, colourCode, grams, amt, onSaved ->
                 onSaveMaterial(editingMaterial?.id, colourName, colourCode, grams, amt) {
+                    onSaved()
                     showMaterialDialog = false
                 }
             },
@@ -853,6 +858,7 @@ private fun ToyFormDialog(
     AppFormDialog(
         onDismissRequest = onDismiss,
         title = if (editingToy == null) "New Toy Master" else "Edit Toy",
+        compact = true,
         confirmButton = {
             Button(
                 enabled = !isSubmitting,
@@ -892,16 +898,16 @@ private fun ToyFormDialog(
                 MediaPickerField(
                     label = "Toy Photo",
                     photoUri = photoUri,
-                    onPhotoSelected = { photoUri = it }
+                    onPhotoSelected = { photoUri = it },
+                    compact = true
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = toyName,
                     onValueChange = { toyName = it },
-                    label = { Text("Toy Name *") },
-                    placeholder = { Text("e.g. Amigurumi Bunny") },
-                    isError = nameErr != null,
-                    supportingText = nameErr?.let { { Text(it) } },
+                    label = "Toy Name *",
+                    placeholder = "e.g. Amigurumi Bunny",
+                    errorText = nameErr,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
                         imeAction = ImeAction.Next
@@ -909,18 +915,15 @@ private fun ToyFormDialog(
                     keyboardActions = KeyboardActions(
                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("toy_name_input")
+                    inputModifier = Modifier.testTag("toy_name_input")
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = toyCode,
                     onValueChange = { toyCode = it.uppercase() },
-                    label = { Text("Toy Code * (e.g., TOY01A)") },
-                    placeholder = { Text("e.g. TOY01A") },
-                    isError = codeErr != null,
-                    supportingText = codeErr?.let { { Text(it) } },
-                    singleLine = true,
+                    label = "Toy Code * (e.g., TOY01A)",
+                    placeholder = "e.g. TOY01A",
+                    errorText = codeErr,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Characters,
                         imeAction = ImeAction.Next
@@ -928,16 +931,15 @@ private fun ToyFormDialog(
                     keyboardActions = KeyboardActions(
                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     ),
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("toy_code_input")
+                    inputModifier = Modifier.testTag("toy_code_input")
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = priceText,
                     onValueChange = { priceText = it },
-                    label = { Text("Price (₹) *") },
-                    placeholder = { Text("e.g. 499.00") },
-                    isError = priceErr != null,
-                    supportingText = priceErr?.let { { Text(it) } },
+                    label = "Price (₹) *",
+                    placeholder = "e.g. 499.00",
+                    errorText = priceErr,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Next
@@ -945,18 +947,16 @@ private fun ToyFormDialog(
                     keyboardActions = KeyboardActions(
                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("toy_price_input")
+                    inputModifier = Modifier.testTag("toy_price_input")
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                    OutlinedTextField(
+                    CompactFormTextField(
                         value = heightText,
                         onValueChange = { heightText = it },
-                        label = { Text("Height *") },
-                        placeholder = { Text("e.g. 18") },
-                        isError = heightErr != null,
-                        supportingText = heightErr?.let { { Text(it) } },
+                        label = "Height *",
+                        placeholder = "e.g. 18",
+                        errorText = heightErr,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Decimal,
                             imeAction = ImeAction.Next
@@ -964,20 +964,22 @@ private fun ToyFormDialog(
                         keyboardActions = KeyboardActions(
                             onNext = { focusManager.moveFocus(FocusDirection.Down) }
                         ),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f).bringIntoViewOnIme()
+                        modifier = Modifier.weight(1f)
                     )
-                    UnitToggleChips(selected = heightUnit, onSelect = { heightUnit = it })
+                    UnitToggleChips(
+                        selected = heightUnit,
+                        onSelect = { heightUnit = it },
+                        modifier = Modifier.padding(top = 18.dp)
+                    )
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                    OutlinedTextField(
+                    CompactFormTextField(
                         value = widthText,
                         onValueChange = { widthText = it },
-                        label = { Text("Width *") },
-                        placeholder = { Text("e.g. 12") },
-                        isError = widthErr != null,
-                        supportingText = widthErr?.let { { Text(it) } },
+                        label = "Width *",
+                        placeholder = "e.g. 12",
+                        errorText = widthErr,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Decimal,
                             imeAction = ImeAction.Done
@@ -985,14 +987,17 @@ private fun ToyFormDialog(
                         keyboardActions = KeyboardActions(
                             onDone = { focusManager.clearFocus() }
                         ),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f).bringIntoViewOnIme()
+                        modifier = Modifier.weight(1f)
                     )
-                    UnitToggleChips(selected = widthUnit, onSelect = { widthUnit = it })
+                    UnitToggleChips(
+                        selected = widthUnit,
+                        onSelect = { widthUnit = it },
+                        modifier = Modifier.padding(top = 18.dp)
+                    )
                 }
 
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ExposedDropdownMenuBox(
@@ -1000,17 +1005,15 @@ private fun ToyFormDialog(
                         onExpandedChange = { catExpanded = it },
                         modifier = Modifier.weight(1f)
                     ) {
-                        OutlinedTextField(
+                        CompactFormTextField(
                             value = selectedCategory?.name ?: "",
                             onValueChange = {},
                             readOnly = true,
-                            label = { Text("Category *") },
-                            isError = catErr != null,
-                            supportingText = catErr?.let { { Text(it) } },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = catExpanded) },
-                            modifier = Modifier
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                .fillMaxWidth()
+                            label = "Category *",
+                            placeholder = "Select category",
+                            errorText = catErr,
+                            trailingContent = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = catExpanded) },
+                            surfaceModifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)
                         )
                         ExposedDropdownMenu(
                             expanded = catExpanded,
@@ -1029,13 +1032,14 @@ private fun ToyFormDialog(
                     }
                     OutlinedButton(
                         onClick = { showQuickCat = true },
-                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
                         Text("+ New")
                     }
                 }
 
-                FormSectionHeader(title = "Materials Used (Multi-Select)")
+                FormSectionHeader(title = "Materials Used (Multi-Select)", compact = true)
                 if (materials.isEmpty()) {
                     Text(
                         text = "No materials defined yet. Add yarn materials in the Materials tab to attach them.",
@@ -1154,8 +1158,12 @@ private fun ToyFormDialog(
 }
 
 @Composable
-private fun UnitToggleChips(selected: String, onSelect: (String) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
+private fun UnitToggleChips(
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = modifier) {
         listOf("cm", "in").forEach { unit ->
             FilterChip(
                 selected = selected == unit,
@@ -1171,11 +1179,11 @@ private fun UnitToggleChips(selected: String, onSelect: (String) -> Unit) {
 private fun MaterialFormDialog(
     editingMaterial: MaterialItem?,
     isSubmitting: Boolean,
-    onSave: (colourName: String, colourCode: String, grams: Double, amtPerGram: Double) -> Unit,
+    onSave: (colourName: String, colourCode: String, grams: Double, amtPerGram: Double, onSaved: () -> Unit) -> Unit,
     onDismiss: () -> Unit
 ) {
     var colourName by remember { mutableStateOf(editingMaterial?.colourName ?: "") }
-    var colourCode by remember { mutableStateOf(editingMaterial?.colourCode ?: "#F97316") }
+    var colourCode by remember { mutableStateOf(editingMaterial?.colourCode ?: "") }
     var gramsText by remember { mutableStateOf(editingMaterial?.gramsUsed?.toString() ?: "") }
     var amtText by remember { mutableStateOf(editingMaterial?.amountPerGram?.toString() ?: "") }
     var showValidation by remember { mutableStateOf(false) }
@@ -1194,6 +1202,7 @@ private fun MaterialFormDialog(
     AppFormDialog(
         onDismissRequest = onDismiss,
         title = if (editingMaterial == null) "Add Yarn Material" else "Edit Material",
+        compact = true,
         confirmButton = {
             Button(
                 enabled = !isSubmitting,
@@ -1210,7 +1219,10 @@ private fun MaterialFormDialog(
                             colourCode.trim().uppercase(),
                             gramsText.trim().toDouble(),
                             amtText.trim().toDouble()
-                        )
+                        ) {
+                            colourCode = ""
+                            showValidation = false
+                        }
                     }
                 },
                 modifier = Modifier.testTag("save_material_button")
@@ -1220,13 +1232,12 @@ private fun MaterialFormDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     ) {
-                OutlinedTextField(
+                CompactFormTextField(
                     value = colourName,
                     onValueChange = { colourName = it },
-                    label = { Text("Colour Name *") },
-                    placeholder = { Text("e.g. Coral Cotton Yarn") },
-                    isError = nameErr != null,
-                    supportingText = nameErr?.let { { Text(it) } },
+                    label = "Colour Name *",
+                    placeholder = "e.g. Coral Cotton Yarn",
+                    errorText = nameErr,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
                         imeAction = ImeAction.Next
@@ -1234,17 +1245,15 @@ private fun MaterialFormDialog(
                     keyboardActions = KeyboardActions(
                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("material_name_input")
+                    inputModifier = Modifier.testTag("material_name_input")
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = colourCode,
                     onValueChange = { colourCode = it },
-                    label = { Text("Colour Code / Hex *") },
-                    placeholder = { Text("e.g. #F97316") },
-                    isError = codeErr != null,
-                    supportingText = codeErr?.let { { Text(it) } },
+                    label = "Colour Code / Hex *",
+                    placeholder = "e.g. #F97316",
+                    errorText = codeErr,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Characters,
                         imeAction = ImeAction.Next
@@ -1252,17 +1261,15 @@ private fun MaterialFormDialog(
                     keyboardActions = KeyboardActions(
                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("material_code_input")
+                    inputModifier = Modifier.testTag("material_code_input")
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = gramsText,
                     onValueChange = { gramsText = it },
-                    label = { Text("Grams Used *") },
-                    placeholder = { Text("e.g. 50.0") },
-                    isError = gramsErr != null,
-                    supportingText = gramsErr?.let { { Text(it) } },
+                    label = "Grams Used *",
+                    placeholder = "e.g. 50.0",
+                    errorText = gramsErr,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Next
@@ -1270,17 +1277,15 @@ private fun MaterialFormDialog(
                     keyboardActions = KeyboardActions(
                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("material_grams_input")
+                    inputModifier = Modifier.testTag("material_grams_input")
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = amtText,
                     onValueChange = { amtText = it },
-                    label = { Text("Amount per Gram (₹/gm) *") },
-                    placeholder = { Text("e.g. 2.50") },
-                    isError = amtErr != null,
-                    supportingText = amtErr?.let { { Text(it) } },
+                    label = "Amount per Gram (₹/gm) *",
+                    placeholder = "e.g. 2.50",
+                    errorText = amtErr,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Done
@@ -1288,16 +1293,16 @@ private fun MaterialFormDialog(
                     keyboardActions = KeyboardActions(
                         onDone = { focusManager.clearFocus() }
                     ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("material_rate_input")
+                    inputModifier = Modifier.testTag("material_rate_input")
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = formatInr(calculatedTotal),
                     onValueChange = {},
                     readOnly = true,
-                    label = { Text("Calculated Total (Grams × Amt/gm)") },
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = false,
+                    label = "Calculated Total (Grams × Amt/gm)",
+                    placeholder = "₹0.00"
                 )
     }
 }
@@ -1314,6 +1319,7 @@ private fun AddCategoryDialog(
     AppFormDialog(
         onDismissRequest = onDismiss,
         title = "New Toy Category",
+        compact = true,
         confirmButton = {
             Button(
                 onClick = {
@@ -1329,15 +1335,12 @@ private fun AddCategoryDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     ) {
-        OutlinedTextField(
+        CompactFormTextField(
             value = name,
             onValueChange = { name = it },
-            label = { Text("Category Name *") },
-            placeholder = { Text("e.g. Amigurumi Dolls") },
-            isError = showError && name.isBlank(),
-            supportingText = if (showError && name.isBlank()) {
-                { Text("Category name is required") }
-            } else null,
+            label = "Category Name *",
+            placeholder = "e.g. Amigurumi Dolls",
+            errorText = if (showError && name.isBlank()) "Category name is required" else null,
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Words,
                 imeAction = ImeAction.Done
@@ -1351,8 +1354,7 @@ private fun AddCategoryDialog(
                     }
                 }
             ),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("category_name_input")
+            inputModifier = Modifier.testTag("category_name_input")
         )
     }
 }

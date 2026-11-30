@@ -79,6 +79,7 @@ import com.example.model.Validators
 import com.example.model.formatDate
 import com.example.model.startOfDayMillis
 import com.example.ui.components.AppFormDialog
+import com.example.ui.components.CompactFormTextField
 import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
@@ -439,6 +440,7 @@ private fun NewOrderTabContent(
             onDismissRequest = { editingOrder = null },
             icon = { Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer) },
             title = "Edit Order ${targetOrder.orderCode}",
+            compact = true,
             confirmButton = {
                 Button(
                     enabled = !isSubmitting && editErr == null,
@@ -482,7 +484,7 @@ private fun NewOrderTabContent(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(10.dp),
+                        modifier = Modifier.padding(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -499,14 +501,15 @@ private fun NewOrderTabContent(
             DatePickerField(
                 label = "Order Date *",
                 selectedMillis = updatedOrderDate,
-                onDateSelected = { updatedOrderDate = startOfDayMillis(it) }
+                onDateSelected = { updatedOrderDate = startOfDayMillis(it) },
+                compact = true
             )
 
             ExposedDropdownMenuBox(
                 expanded = !toyLocked && editToyExpanded,
                 onExpandedChange = { if (!toyLocked) editToyExpanded = it }
             ) {
-                OutlinedTextField(
+                CompactFormTextField(
                     value = if (toyLocked) {
                         "${targetOrder.toyName} (${targetOrder.toyCode})"
                     } else {
@@ -516,20 +519,20 @@ private fun NewOrderTabContent(
                     onValueChange = {},
                     readOnly = true,
                     enabled = !toyLocked,
-                    label = { Text("Toy *") },
+                    label = "Toy *",
+                    placeholder = "Select toy",
                     supportingText = if (toyLocked) {
-                        { Text("Toy locked: ${targetOrder.assignedQty} assigned / ${targetOrder.dispatchedQty} dispatched") }
+                        "Toy locked: ${targetOrder.assignedQty} assigned / ${targetOrder.dispatchedQty} dispatched"
                     } else null,
-                    trailingIcon = {
+                    trailingContent = {
                         if (!toyLocked) {
                             ExposedDropdownMenuDefaults.TrailingIcon(expanded = editToyExpanded)
                         } else {
                             Icon(Icons.Default.Lock, contentDescription = "Toy locked", modifier = Modifier.size(18.dp))
                         }
                     },
-                    modifier = Modifier
+                    surfaceModifier = Modifier
                         .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                        .fillMaxWidth()
                         .testTag("edit_order_toy_field")
                 )
                 if (!toyLocked) {
@@ -550,35 +553,32 @@ private fun NewOrderTabContent(
                 }
             }
 
-            OutlinedTextField(
+            val minAllowed = maxOf(1L, targetOrder.assignedQty, targetOrder.dispatchedQty)
+            val qtyError = if (editErr != null && editErr.contains("Quantity", ignoreCase = true)) editErr else null
+            CompactFormTextField(
                 value = updatedQtyText,
                 onValueChange = { updatedQtyText = it.filter(Char::isDigit) },
-                label = { Text("Order Quantity *") },
-                isError = editErr != null && editErr.contains("Quantity", ignoreCase = true),
-                supportingText = {
-                    val minAllowed = maxOf(1L, targetOrder.assignedQty, targetOrder.dispatchedQty)
-                    Text("Minimum allowed: $minAllowed (Assigned: ${targetOrder.assignedQty}, Dispatched: ${targetOrder.dispatchedQty})")
-                },
+                label = "Order Quantity *",
+                placeholder = "e.g. $minAllowed",
+                errorText = qtyError,
+                supportingText = "Minimum allowed: $minAllowed (Assigned: ${targetOrder.assignedQty}, Dispatched: ${targetOrder.dispatchedQty})",
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Number,
                     imeAction = ImeAction.Done
                 ),
                 keyboardActions = KeyboardActions(onDone = { editFocusManager.clearFocus() }),
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .bringIntoViewOnIme()
-                    .testTag("edit_order_qty_input")
+                inputModifier = Modifier.testTag("edit_order_qty_input")
             )
 
             DatePickerField(
                 label = "Desired Dispatch Date *",
                 selectedMillis = updatedDispatchDate,
                 onDateSelected = { updatedDispatchDate = startOfDayMillis(it) },
-                errorMessage = if (editErr != null && editErr.contains("dispatch date", ignoreCase = true)) editErr else null
+                errorMessage = if (editErr != null && editErr.contains("dispatch date", ignoreCase = true)) editErr else null,
+                compact = true
             )
 
-            if (editErr != null && !editErr.contains("dispatch date", ignoreCase = true)) {
+            if (editErr != null && !editErr.contains("dispatch date", ignoreCase = true) && qtyError == null) {
                 Text(
                     text = editErr,
                     style = MaterialTheme.typography.bodySmall,
@@ -595,7 +595,7 @@ private fun NewOrderTabContent(
                     text = "Resulting Status: ${previewStatus.label} • Updates artisan calendars & 3-day reminders",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(10.dp)
+                    modifier = Modifier.padding(8.dp)
                 )
             }
         }
@@ -612,6 +612,7 @@ private fun NewOrderTabContent(
             onDismissRequest = { deletingOrder = null },
             icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             title = "Delete Order ${order.orderCode}",
+            compact = true,
             confirmButton = {
                 Button(
                     enabled = !isSubmitting && canProceedDelete,

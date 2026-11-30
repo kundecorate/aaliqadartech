@@ -1,9 +1,16 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,9 +35,10 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Security
@@ -40,7 +47,6 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -49,7 +55,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -60,10 +65,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -76,8 +83,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import com.example.BuildConfig
+import com.example.R
 import com.example.model.AppColorPalette
 import com.example.model.ArtisanChildSession
 import com.example.model.ArtisanPaymentCollection
@@ -94,7 +105,8 @@ import com.example.security.PinSecurityState
 import com.example.ui.auth.ChangePinDialog
 import com.example.ui.auth.formatLockSeconds
 import com.example.ui.components.AppFormDialog
-import com.example.ui.components.bringIntoViewOnIme
+import com.example.ui.components.BrandAttributionTagline
+import com.example.ui.components.CompactFormTextField
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
@@ -128,19 +140,25 @@ fun SettingsScreen(
     onChangePin: (currentPin: String, newPin: String, confirmPin: String, onResult: (PinActionResult) -> Unit) -> Unit,
     onLockAppNow: () -> Unit,
     onUpdateDisplayName: (String, () -> Unit) -> Unit,
-    onSelectPreviewRole: (UserRole?) -> Unit,
     onUpdateMemberRole: (targetUid: String, newRole: UserRole) -> Unit,
     onChangeThemeMode: (ThemeMode) -> Unit,
     onChangeColorPalette: (AppColorPalette) -> Unit,
     onChangeActiveHours: (startMinute: Int, endMinute: Int) -> Unit = { _, _ -> },
     onChangeDefaultLeadTimeDays: (days: Int) -> Unit = {},
-    onPairChildRequested: () -> Unit,
     onOpenArtisansTab: () -> Unit,
     onSignOutRequested: () -> Unit
 ) {
     var showEditNameDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
     var pendingRoleChange by remember { mutableStateOf<Pair<UserProfile, UserRole>?>(null) }
+
+    var accountExpanded by rememberSaveable { mutableStateOf(false) }
+    var pinExpanded by rememberSaveable { mutableStateOf(false) }
+    var adminRightsExpanded by rememberSaveable { mutableStateOf(false) }
+    var teamRolesExpanded by rememberSaveable { mutableStateOf(false) }
+    var childSyncExpanded by rememberSaveable { mutableStateOf(false) }
+    var scheduleExpanded by rememberSaveable { mutableStateOf(false) }
+    var appearanceExpanded by rememberSaveable { mutableStateOf(false) }
 
     val activeChildCount = remember(childSessions) { childSessions.count { it.active } }
     val pendingVerificationCount = remember(collections, progressEvents) {
@@ -174,485 +192,307 @@ fun SettingsScreen(
             contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Account & Profile Header Card
+            // 1. Account & Profile Header Card (Collapsible)
             item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = capsuleBorder,
-                    modifier = Modifier.testTag("settings_account_card")
+                CollapsibleSettingsCapsule(
+                    title = userProfile?.displayName?.ifBlank { "Studio Lead" } ?: "Studio Lead",
+                    subtitle = userProfile?.email?.ifBlank { "Signed-in Google Account" } ?: "Signed-in Google Account",
+                    icon = Icons.Default.AdminPanelSettings,
+                    useIconContainer = true,
+                    expanded = accountExpanded,
+                    onToggle = { accountExpanded = !accountExpanded },
+                    capsuleBorder = capsuleBorder,
+                    cardTestTag = "settings_account_card",
+                    trailingAction = {
+                        IconButton(
+                            onClick = { showEditNameDialog = true },
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("edit_display_name_button")
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit display name")
+                        }
+                    }
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        StatusBadge(
+                            text = "Role: ${actualRole.displayName}",
+                            color = if (actualRole.isFullAdmin()) SuccessGreen else MaterialTheme.colorScheme.primary
+                        )
+                        if (isBootstrappedOwner) {
+                            StatusBadge(
+                                text = "Protected Foundation Owner",
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        OutlinedButton(
+                            onClick = onSignOutRequested,
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("settings_sign_out_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Sign Out")
+                        }
+                    }
+                }
+            }
+
+            // 1B. System-Wide 4-Digit PIN Security Lock (Collapsible)
+            item {
+                val unlockedState = pinSecurityState as? PinSecurityState.Unlocked
+                CollapsibleSettingsCapsule(
+                    title = "4-Digit PIN Security Lock",
+                    subtitle = "System-wide app lock (stays unlocked up to 4 hours in memory)",
+                    icon = Icons.Default.Security,
+                    expanded = pinExpanded,
+                    onToggle = { pinExpanded = !pinExpanded },
+                    capsuleBorder = capsuleBorder,
+                    cardTestTag = "settings_pin_security_card",
+                    trailingBadge = {
+                        StatusBadge(
+                            text = if (unlockedState != null) "Active" else "Locked",
+                            color = if (unlockedState != null) SuccessGreen else WarningAmber
+                        )
+                    }
+                ) {
+                    if (unlockedState != null) {
+                        Text(
+                            text = "Current session auto-locks in ${formatLockSeconds(unlockedState.sessionRemainingSeconds)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("settings_pin_session_timer")
+                        )
+                    }
+
+                    Text(
+                        text = "PINs are salted & hashed locally, protected by hardware-backed encryption, and enforce temporary cooldown after 5 incorrect attempts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Button(
+                            onClick = { showChangePinDialog = true },
+                            enabled = !isPinBusy,
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("settings_change_pin_button")
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Change 4-Digit PIN")
+                        }
+                        OutlinedButton(
+                            onClick = onLockAppNow,
+                            enabled = !isPinBusy,
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("settings_lock_now_button")
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Lock App Now")
+                        }
+                    }
+                }
+            }
+
+            // 2. Admin Rights Setup & Permissions Matrix (Collapsible)
+            item {
+                CollapsibleSettingsCapsule(
+                    title = "Admin Rights Setup",
+                    subtitle = "Active permissions for ${effectiveRole.displayName}",
+                    icon = Icons.Default.Shield,
+                    expanded = adminRightsExpanded,
+                    onToggle = { adminRightsExpanded = !adminRightsExpanded },
+                    capsuleBorder = capsuleBorder,
+                    cardTestTag = "settings_admin_rights_card"
+                ) {
+                    capabilities.forEach { cap ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (cap.granted) Icons.Default.CheckCircle else Icons.Default.Lock,
+                                contentDescription = if (cap.granted) "Granted" else "Restricted",
+                                tint = if (cap.granted) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = cap.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (cap.granted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = cap.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AdminPanelSettings,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(10.dp)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = userProfile?.displayName?.ifBlank { "Studio Lead" } ?: "Studio Lead",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = userProfile?.email?.ifBlank { "Signed-in Google Account" } ?: "Signed-in Google Account",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { showEditNameDialog = true },
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("edit_display_name_button")
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = "Edit display name")
-                            }
-                        }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            StatusBadge(
-                                text = "Actual Role: ${actualRole.displayName}",
-                                color = if (actualRole.isFullAdmin()) SuccessGreen else MaterialTheme.colorScheme.primary
-                            )
-                            if (actualRole == UserRole.ADMIN && effectiveRole != UserRole.ADMIN) {
-                                StatusBadge(
-                                    text = "Previewing: ${effectiveRole.displayName}",
-                                    color = WarningAmber
-                                )
-                            }
-                            if (isBootstrappedOwner) {
-                                StatusBadge(
-                                    text = "Protected Foundation Owner",
+                                Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = "Admin Access Safeguards Active",
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            OutlinedButton(
-                                onClick = onSignOutRequested,
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("settings_sign_out_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Sign Out")
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 1B. System-Wide 4-Digit PIN Security Lock
-            item {
-                val unlockedState = pinSecurityState as? PinSecurityState.Unlocked
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = capsuleBorder,
-                    modifier = Modifier.testTag("settings_pin_security_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Security,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Column {
-                                    Text(
-                                        text = "4-Digit PIN Security Lock",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "System-wide app lock (stays unlocked up to 4 hours in memory)",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            StatusBadge(
-                                text = if (unlockedState != null) "Active" else "Locked",
-                                color = if (unlockedState != null) SuccessGreen else WarningAmber
-                            )
-                        }
-
-                        if (unlockedState != null) {
                             Text(
-                                text = "Current session auto-locks in ${formatLockSeconds(unlockedState.sessionRemainingSeconds)}",
+                                text = "• Self-demotion block prevents active Admins from revoking their own Admin access.\n" +
+                                    "• Last-Admin lock ensures at least one Admin always remains.\n" +
+                                    "• Bootstrapped owner (kundecorate@gmail.com) auto-recovers Admin rights.\n" +
+                                    "• Admin & Order Manager can edit/delete non-dispatched orders to fix mistakes; Dispatched overrides remain Admin-only.\n" +
+                                    "• Server-side Firestore rules enforce role & ownership checks on every write.",
                                 style = MaterialTheme.typography.bodySmall,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("settings_pin_session_timer")
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-
-                        Text(
-                            text = "PINs are salted & hashed locally, protected by hardware-backed encryption, and enforce temporary cooldown after 5 incorrect attempts.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Button(
-                                onClick = { showChangePinDialog = true },
-                                enabled = !isPinBusy,
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("settings_change_pin_button")
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Change 4-Digit PIN")
-                            }
-                            OutlinedButton(
-                                onClick = onLockAppNow,
-                                enabled = !isPinBusy,
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("settings_lock_now_button")
-                            ) {
-                                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Lock App Now")
-                            }
-                        }
                     }
                 }
             }
 
-            // 2. Admin Rights Setup & Permissions Matrix
-            item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = capsuleBorder,
-                    modifier = Modifier.testTag("settings_admin_rights_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Column {
-                                Text(
-                                    text = "Admin Rights Setup",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "Active permissions for ${effectiveRole.displayName}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        if (actualRole == UserRole.ADMIN) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Admin UI Role Preview",
-                                            style = MaterialTheme.typography.labelLarge
-                                        )
-                                        if (effectiveRole != UserRole.ADMIN) {
-                                            TextButton(
-                                                onClick = { onSelectPreviewRole(null) },
-                                                modifier = Modifier.testTag("restore_full_admin_button")
-                                            ) {
-                                                Text("Restore Full Admin")
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = "Test staff permissions safely without changing your saved Admin rights in Firestore.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        UserRole.entries.forEach { role ->
-                                            val selected = effectiveRole == role
-                                            FilterChip(
-                                                selected = selected,
-                                                onClick = {
-                                                    onSelectPreviewRole(if (role == UserRole.ADMIN) null else role)
-                                                },
-                                                label = { Text(role.displayName) },
-                                                modifier = Modifier.testTag("preview_role_chip_${role.name.lowercase()}")
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-
-                        capabilities.forEach { cap ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = if (cap.granted) Icons.Default.CheckCircle else Icons.Default.Lock,
-                                    contentDescription = if (cap.granted) "Granted" else "Restricted",
-                                    tint = if (cap.granted) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = cap.label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (cap.granted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = cap.detail,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                    Text(
-                                        text = "Admin Access Safeguards Active",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Text(
-                                    text = "• Self-demotion block prevents active Admins from revoking their own Admin access.\n" +
-                                        "• Last-Admin lock ensures at least one Admin always remains.\n" +
-                                        "• Bootstrapped owner (kundecorate@gmail.com) auto-recovers Admin rights.\n" +
-                                        "• Admin & Order Manager can edit/delete non-dispatched orders to fix mistakes; Dispatched overrides remain Admin-only.\n" +
-                                        "• Server-side Firestore rules enforce role & ownership checks on every write.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Team & Role Assignment Directory (Admin Only)
+            // 3. Team & Role Assignment Directory (Admin Only, Collapsible)
             if (actualRole == UserRole.ADMIN) {
                 item {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = capsuleBorder,
-                        modifier = Modifier.testTag("settings_team_roles_card")
+                    CollapsibleSettingsCapsule(
+                        title = "Mother App Team Roles (${allUsers.size})",
+                        subtitle = "Configure Admin, Order Manager, or Dispatcher rights for signed-in Mother App accounts.",
+                        icon = Icons.Default.VerifiedUser,
+                        expanded = teamRolesExpanded,
+                        onToggle = { teamRolesExpanded = !teamRolesExpanded },
+                        capsuleBorder = capsuleBorder,
+                        cardTestTag = "settings_team_roles_card"
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Column {
-                                    Text(
-                                        text = "Mother App Team Roles (${allUsers.size})",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "Configure Admin, Order Manager, or Dispatcher rights for signed-in Mother App accounts.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            if (allUsers.isEmpty()) {
-                                Text(
-                                    text = "No team accounts loaded yet. Signed-in Mother App users appear here automatically.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-
-                items(allUsers, key = { it.userId.ifBlank { it.id } }) { member ->
-                    val uid = member.userId.ifBlank { member.id }
-                    val isSelf = uid == currentUserId
-                    val isOwnerAccount = member.email.equals("kundecorate@gmail.com", ignoreCase = true)
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = capsuleBorder
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = member.displayName.ifBlank { "Member" } + if (isSelf) " (You)" else "",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = member.email,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                StatusBadge(
-                                    text = member.roleEnum.displayName,
-                                    color = if (member.roleEnum == UserRole.ADMIN) SuccessGreen else MaterialTheme.colorScheme.primary
-                                )
-                            }
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                UserRole.entries.forEach { role ->
-                                    val isCurrent = member.roleEnum == role
-                                    val canTap = !isSubmitting &&
-                                        !isCurrent &&
-                                        !(isSelf && member.roleEnum == UserRole.ADMIN && role != UserRole.ADMIN) &&
-                                        !(isOwnerAccount && role != UserRole.ADMIN)
-                                    FilterChip(
-                                        selected = isCurrent,
-                                        enabled = isCurrent || canTap,
-                                        onClick = {
-                                            if (canTap) {
-                                                pendingRoleChange = member to role
+                        if (allUsers.isEmpty()) {
+                            Text(
+                                text = "No team accounts loaded yet. Signed-in Mother App users appear here automatically.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                allUsers.forEach { member ->
+                                    val uid = member.userId.ifBlank { member.id }
+                                    val isSelf = uid == currentUserId
+                                    val isOwnerAccount = member.email.equals("kundecorate@gmail.com", ignoreCase = true)
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = member.displayName.ifBlank { "Member" } + if (isSelf) " (You)" else "",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    Text(
+                                                        text = member.email,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                StatusBadge(
+                                                    text = member.roleEnum.displayName,
+                                                    color = if (member.roleEnum == UserRole.ADMIN) SuccessGreen else MaterialTheme.colorScheme.primary
+                                                )
                                             }
-                                        },
-                                        label = { Text(role.displayName) }
-                                    )
+
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                UserRole.entries.forEach { role ->
+                                                    val isCurrent = member.roleEnum == role
+                                                    val canTap = !isSubmitting &&
+                                                        !isCurrent &&
+                                                        !(isSelf && member.roleEnum == UserRole.ADMIN && role != UserRole.ADMIN) &&
+                                                        !(isOwnerAccount && role != UserRole.ADMIN)
+                                                    FilterChip(
+                                                        selected = isCurrent,
+                                                        enabled = isCurrent || canTap,
+                                                        onClick = {
+                                                            if (canTap) {
+                                                                pendingRoleChange = member to role
+                                                            }
+                                                        },
+                                                        label = { Text(role.displayName) }
+                                                    )
+                                                }
+                                            }
+                                            if (isSelf && member.roleEnum == UserRole.ADMIN) {
+                                                Text(
+                                                    text = "Safeguard: Active Admin cannot self-demote.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                            if (isSelf && member.roleEnum == UserRole.ADMIN) {
-                                Text(
-                                    text = "Safeguard: Active Admin cannot self-demote.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
                         }
                     }
                 }
             }
 
-            // 4. Mother-Child Device Sync & Media Policy
-            item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = capsuleBorder,
-                    modifier = Modifier.testTag("settings_child_sync_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+            // 4. Mother-Child Device Sync & Media Policy (Admin & Order Manager, Collapsible)
+            if (effectiveRole.canManageMasterData()) {
+                item {
+                    CollapsibleSettingsCapsule(
+                        title = "Mother–Child Sync & Media",
+                        subtitle = "$activeChildCount Linked • $pendingVerificationCount Pending",
+                        icon = Icons.Default.PhoneAndroid,
+                        expanded = childSyncExpanded,
+                        onToggle = { childSyncExpanded = !childSyncExpanded },
+                        capsuleBorder = capsuleBorder,
+                        cardTestTag = "settings_child_sync_card"
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text(
-                                text = "Mother–Child Sync & Media",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
                         Text(
                             text = "Linked Child Devices: $activeChildCount • Pending Verifications: $pendingVerificationCount",
                             style = MaterialTheme.typography.bodySmall,
@@ -660,73 +500,39 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Media Policy: Toy photos, Artisan KYC photos, Bundle photos, and PDF receipts remain stored locally on the Mother device.",
+                            text = "Media Policy: Toy photos, Artisan KYC photos, Bundle photos, and PDF receipts remain stored locally on the Mother device. Artisans activate their own Google account via their Artisan link code.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        OutlinedButton(
+                            onClick = onOpenArtisansTab,
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("settings_manage_link_codes_button")
                         ) {
-                            OutlinedButton(
-                                onClick = onOpenArtisansTab,
-                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            ) {
-                                Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Manage Link Codes")
-                            }
-                            Button(
-                                onClick = onPairChildRequested,
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("settings_pair_child_button")
-                            ) {
-                                Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Pair as Child Device")
-                            }
+                            Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Manage Artisan Link Codes")
                         }
                     }
                 }
-            }
 
-            // 4B. Artisan Dispatch Calendar & Reminder Schedule
-            item {
-                val dailySlotsText = remember(scheduleConfig) {
-                    scheduleConfig.dailySlots.joinToString(", ") {
-                        DispatchCalendarEngine.formatMinuteOfDay(it)
+                // 4B. Artisan Dispatch Calendar & Reminder Schedule (Collapsible)
+                item {
+                    val dailySlotsText = remember(scheduleConfig) {
+                        scheduleConfig.dailySlots.joinToString(", ") {
+                            DispatchCalendarEngine.formatMinuteOfDay(it)
+                        }
                     }
-                }
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = capsuleBorder,
-                    modifier = Modifier.testTag("settings_artisan_schedule_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    CollapsibleSettingsCapsule(
+                        title = "Artisan Reminder & Lead-Time Schedule",
+                        subtitle = "3 proportional daily popups during active hours (T-3 days to dispatch date)",
+                        icon = Icons.Default.Schedule,
+                        expanded = scheduleExpanded,
+                        onToggle = { scheduleExpanded = !scheduleExpanded },
+                        capsuleBorder = capsuleBorder,
+                        cardTestTag = "settings_artisan_schedule_card"
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Column {
-                                Text(
-                                    text = "Artisan Reminder & Lead-Time Schedule",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "3 proportional daily popups during active hours (T-3 days to dispatch date)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
@@ -793,13 +599,111 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. Appearance & Offline Sync Status
+            // 5. Appearance & Offline Sync Status (Collapsible)
+            item {
+                CollapsibleSettingsCapsule(
+                    title = "Appearance, Palette & Sync",
+                    subtitle = "${themeMode.label} • ${colorPalette.label}",
+                    icon = Icons.Default.Palette,
+                    expanded = appearanceExpanded,
+                    onToggle = { appearanceExpanded = !appearanceExpanded },
+                    capsuleBorder = capsuleBorder,
+                    cardTestTag = "settings_appearance_card"
+                ) {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        ThemeMode.entries.forEachIndexed { idx, mode ->
+                            SegmentedButton(
+                                selected = themeMode == mode,
+                                onClick = { onChangeThemeMode(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size),
+                                icon = {
+                                    Icon(
+                                        imageVector = when (mode) {
+                                            ThemeMode.SYSTEM -> Icons.Default.SettingsBrightness
+                                            ThemeMode.LIGHT -> Icons.Default.LightMode
+                                            ThemeMode.DARK -> Icons.Default.DarkMode
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            ) {
+                                Text(mode.label, maxLines = 1)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Color Palette (${AppColorPalette.entries.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        StatusBadge(
+                            text = colorPalette.label,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppColorPalette.entries.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pair.forEach { palette ->
+                                    ColorPaletteOptionTile(
+                                        palette = palette,
+                                        selected = colorPalette == palette,
+                                        onClick = { onChangeColorPalette(palette) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
+                            contentDescription = null,
+                            tint = if (isOnline) SuccessGreen else WarningAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (isOnline) {
+                                "Cloud Firestore real-time sync active"
+                            } else {
+                                "Offline persistence cache active — edits queue automatically"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isOnline) SuccessGreen else WarningAmber
+                        )
+                    }
+                }
+            }
+
+            // 6. About (Unchanged — always visible, non-collapsible)
             item {
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = capsuleBorder,
-                    modifier = Modifier.testTag("settings_appearance_card")
+                    modifier = Modifier.testTag("settings_about_card")
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -810,105 +714,33 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Palette,
+                                imageVector = Icons.Default.Info,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Column {
                                 Text(
-                                    text = "Appearance, Palette & Sync",
+                                    text = stringResource(R.string.about_title),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Color Palette operates independently of Light / Dark mode",
+                                    text = "${stringResource(R.string.app_name)} • v${BuildConfig.VERSION_NAME}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            ThemeMode.entries.forEachIndexed { idx, mode ->
-                                SegmentedButton(
-                                    selected = themeMode == mode,
-                                    onClick = { onChangeThemeMode(mode) },
-                                    shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size),
-                                    icon = {
-                                        Icon(
-                                            imageVector = when (mode) {
-                                                ThemeMode.SYSTEM -> Icons.Default.SettingsBrightness
-                                                ThemeMode.LIGHT -> Icons.Default.LightMode
-                                                ThemeMode.DARK -> Icons.Default.DarkMode
-                                            },
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                ) {
-                                    Text(mode.label, maxLines = 1)
-                                }
-                            }
-                        }
-
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = "Color Palette (${AppColorPalette.entries.size})",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            StatusBadge(
-                                text = colorPalette.label,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AppColorPalette.entries.chunked(2).forEach { pair ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    pair.forEach { palette ->
-                                        ColorPaletteOptionTile(
-                                            palette = palette,
-                                            selected = colorPalette == palette,
-                                            onClick = { onChangeColorPalette(palette) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    if (pair.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
-                                contentDescription = null,
-                                tint = if (isOnline) SuccessGreen else WarningAmber,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = if (isOnline) {
-                                    "Cloud Firestore real-time sync active"
-                                } else {
-                                    "Offline persistence cache active — edits queue automatically"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isOnline) SuccessGreen else WarningAmber
+                            BrandAttributionTagline(
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("about_tagline_text")
                             )
                         }
                     }
@@ -924,6 +756,7 @@ fun SettingsScreen(
         AppFormDialog(
             onDismissRequest = { showEditNameDialog = false },
             title = "Update Display Name",
+            compact = true,
             confirmButton = {
                 Button(
                     enabled = !isSubmitting,
@@ -942,15 +775,12 @@ fun SettingsScreen(
                 TextButton(onClick = { showEditNameDialog = false }) { Text("Cancel") }
             }
         ) {
-            OutlinedTextField(
+            CompactFormTextField(
                 value = nameInput,
                 onValueChange = { nameInput = it.take(100) },
-                label = { Text("Display Name *") },
-                placeholder = { Text("e.g. Studio Admin") },
-                isError = showErr && nameInput.trim().isEmpty(),
-                supportingText = if (showErr && nameInput.trim().isEmpty()) {
-                    { Text("Display name is required") }
-                } else null,
+                label = "Display Name *",
+                placeholder = "e.g. Studio Admin",
+                errorText = if (showErr && nameInput.trim().isEmpty()) "Display name is required" else null,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Words,
                     imeAction = ImeAction.Done
@@ -964,8 +794,7 @@ fun SettingsScreen(
                         }
                     }
                 ),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("settings_display_name_input")
+                inputModifier = Modifier.testTag("settings_display_name_input")
             )
         }
     }
@@ -1079,6 +908,107 @@ private fun ColorPaletteOptionTile(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleSettingsCapsule(
+    title: String,
+    subtitle: String? = null,
+    icon: ImageVector,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    capsuleBorder: BorderStroke,
+    cardTestTag: String,
+    useIconContainer: Boolean = false,
+    trailingBadge: (@Composable () -> Unit)? = null,
+    trailingAction: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = capsuleBorder,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(cardTestTag)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp)
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag("${cardTestTag}_header"),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (useIconContainer) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (expanded) 3 else 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                trailingBadge?.invoke()
+                trailingAction?.invoke()
+
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(animationSpec = spring()) + fadeIn(),
+                exit = shrinkVertically(animationSpec = spring()) + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    content()
+                }
             }
         }
     }

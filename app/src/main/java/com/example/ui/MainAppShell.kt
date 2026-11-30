@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Dashboard
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ShoppingBag
+import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -75,14 +77,18 @@ import com.example.data.ThemePreferences
 import com.example.model.ProgressEventStatus
 import com.example.model.ThemeMode
 import com.example.model.UserRole
+import com.example.security.AdminIssuedCodeCache
 import com.example.security.PinSecurityState
+import com.example.security.createActivationRateLimiter
 import com.example.security.createPinSecurityCoordinator
+import com.example.ui.auth.ActivationScreen
 import com.example.ui.auth.PinLockScreen
 import com.example.ui.auth.reauthenticateCurrentUserWithGoogle
 import com.example.ui.auth.signOutUser
 import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.CrochetTopBar
 import com.example.ui.components.DispatchReminderPopupDialog
+import com.example.ui.screens.ActivationCodesScreen
 import com.example.ui.screens.AppTab
 import com.example.ui.screens.ArtisanChildPortalScreen
 import com.example.ui.screens.ArtisansScreen
@@ -90,11 +96,11 @@ import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DispatchScreen
 import com.example.ui.screens.MaterialCalculationScreen
 import com.example.ui.screens.OrdersScreen
-import com.example.ui.screens.PairChildDeviceDialog
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ToysAndMaterialsScreen
 import com.example.ui.theme.CrochetCraftTheme
+import com.example.viewmodel.ActivationSessionState
 import com.example.viewmodel.MainViewModel
 import com.example.viewmodel.UiState
 import com.google.firebase.Firebase
@@ -119,11 +125,21 @@ fun MainAppShell(currentUserId: String) {
                     themePreferences = ThemePreferences(app),
                     networkObserver = NetworkStatusObserver(app),
                     currentUserId = currentUserId,
-                    pinSecurityCoordinator = createPinSecurityCoordinator(app, currentUserId)
+                    pinSecurityCoordinator = createPinSecurityCoordinator(app, currentUserId),
+                    activationRateLimiter = createActivationRateLimiter(app, currentUserId),
+                    adminIssuedCodeCache = AdminIssuedCodeCache(app)
                 )
             }
         }
     )
+
+    val activationSessionState by viewModel.activationSessionState.collectAsStateWithLifecycle()
+    val activationLockoutState by viewModel.activationLockoutState.collectAsStateWithLifecycle()
+    val activationError by viewModel.activationError.collectAsStateWithLifecycle()
+    val isActivatingCode by viewModel.isActivatingCode.collectAsStateWithLifecycle()
+    val roleActivationCodesState by viewModel.roleActivationCodesState.collectAsStateWithLifecycle()
+    val localPlaintextCodes by viewModel.localPlaintextCodes.collectAsStateWithLifecycle()
+    val lastGeneratedCodeResult by viewModel.lastGeneratedCodeResult.collectAsStateWithLifecycle()
 
     val pinSecurityState by viewModel.pinSecurityState.collectAsStateWithLifecycle()
     val isPinBusy by viewModel.isPinBusy.collectAsStateWithLifecycle()
@@ -171,11 +187,21 @@ fun MainAppShell(currentUserId: String) {
 
     var currentTab by remember { mutableStateOf(AppTab.DASHBOARD) }
     var showSignOutDialog by remember { mutableStateOf(false) }
-    var showPairChildDialog by remember { mutableStateOf(false) }
 
+    val isActivated = activationSessionState is ActivationSessionState.ActivatedMother ||
+        activationSessionState is ActivationSessionState.ActivatedArtisan
     val isPreviewChild = activeChildSession == null && previewChildArtisan != null
     val isChildMode = activeChildSession != null || previewChildArtisan != null
-    val isUnlocked = pinSecurityState is PinSecurityState.Unlocked
+    val isUnlocked = isActivated && pinSecurityState is PinSecurityState.Unlocked
+
+    LaunchedEffect(effectiveRole, currentTab, isActivated, isChildMode) {
+        if (isActivated && !isChildMode) {
+            val allowed = allowedTabsForRole(effectiveRole)
+            if (currentTab !in allowed) {
+                currentTab = AppTab.DASHBOARD
+            }
+        }
+    }
 
     LaunchedEffect(currentTab, isChildMode, isUnlocked) {
         if (isUnlocked) {
@@ -223,8 +249,9 @@ fun MainAppShell(currentUserId: String) {
     val childSessions = (childSessionsState as? UiState.Success)?.data.orEmpty()
     val progressEvents = (progressEventsState as? UiState.Success)?.data.orEmpty()
     val savedCalculations = (materialCalculationsState as? UiState.Success)?.data.orEmpty()
+    val roleActivationCodes = (roleActivationCodesState as? UiState.Success)?.data.orEmpty()
 
-    val isInitialLoading = !isChildMode && listOf(
+    val isInitialLoading = isActivated && !isChildMode && listOf(
         toysState, artisansState, ordersState
     ).any { it is UiState.Loading }
 
@@ -242,12 +269,34 @@ fun MainAppShell(currentUserId: String) {
     }
 
     CrochetCraftTheme(themeMode = themeMode, colorPalette = colorPalette) {
-        if (!isUnlocked) {
-            val firebaseUser = Firebase.auth.currentUser
-            val lockRoleLabel = when {
-                isChildMode -> "Artisan Child"
-                else -> effectiveRole.displayName
+        val firebaseUser = Firebase.auth.currentUser
+        when (val sessionState = activationSessionState) {
+            is ActivationSessionState.Loading -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.testTag("activation_loading_indicator"))
+                }
             }
+
+            is ActivationSessionState.Unactivated -> {
+                ActivationScreen(
+                    userDisplayName = firebaseUser?.displayName.orEmpty(),
+                    userEmail = firebaseUser?.email.orEmpty(),
+                    statusError = sessionState.statusError,
+                    activationError = activationError,
+                    lockoutState = activationLockoutState,
+                    isSubmitting = isActivatingCode,
+                    onSubmitCode = viewModel::submitActivationCode,
+                    onClearError = viewModel::clearActivationError,
+                    onSignOutRequested = { showSignOutDialog = true }
+                )
+            }
+
+            is ActivationSessionState.ActivatedMother,
+            is ActivationSessionState.ActivatedArtisan -> if (!isUnlocked) {
+                val lockRoleLabel = when {
+                    isChildMode -> "Artisan Child"
+                    else -> effectiveRole.displayName
+                }
             PinLockScreen(
                 pinState = pinSecurityState,
                 userDisplayName = userProfile?.displayName?.ifBlank { null }
@@ -304,12 +353,9 @@ fun MainAppShell(currentUserId: String) {
                                 else -> currentTab.label
                             },
                             isOnline = isOnline,
-                            actualRole = actualRole,
                             effectiveRole = effectiveRole,
                             themeMode = themeMode,
                             isChildMode = isChildMode,
-                            onSelectPreviewRole = { viewModel.setPreviewRole(it) },
-                            onPairChildRequested = { showPairChildDialog = true },
                             onOpenMaterialCalc = { currentTab = AppTab.MATERIAL_CALC },
                             onOpenSettings = { currentTab = AppTab.SETTINGS },
                             onLockAppNow = viewModel::lockAppNow,
@@ -326,8 +372,8 @@ fun MainAppShell(currentUserId: String) {
                     },
                 bottomBar = {
                     if (!useRail && !isChildMode && !isImeVisible) {
-                        val bottomTabs = remember {
-                            AppTab.entries.filter { it != AppTab.SETTINGS && it != AppTab.MATERIAL_CALC }
+                        val bottomTabs = remember(effectiveRole) {
+                            allowedBottomBarTabsForRole(effectiveRole)
                         }
                         NavigationBar {
                             bottomTabs.forEach { tab ->
@@ -371,7 +417,9 @@ fun MainAppShell(currentUserId: String) {
                         .imePadding()
                 ) {
                     if (useRail && !isChildMode) {
-                        val railTabs = remember { AppTab.entries.filter { it != AppTab.SETTINGS } }
+                        val railTabs = remember(effectiveRole) {
+                            allowedRailTabsForRole(effectiveRole)
+                        }
                         NavigationRail {
                             railTabs.forEach { tab ->
                                 val selected = currentTab == tab
@@ -476,7 +524,11 @@ fun MainAppShell(currentUserId: String) {
                                     isSubmitting = isSubmitting,
                                     onVerifyCollection = viewModel::verifyArtisanCollection,
                                     onVerifyProgress = viewModel::verifyProgressEvent,
-                                    onNavigateTab = { currentTab = it }
+                                    onNavigateTab = { targetTab ->
+                                        if (targetTab in allowedTabsForRole(effectiveRole)) {
+                                            currentTab = targetTab
+                                        }
+                                    }
                                 )
 
                                 AppTab.TOYS -> ToysAndMaterialsScreen(
@@ -589,15 +641,40 @@ fun MainAppShell(currentUserId: String) {
                                     onChangePin = viewModel::changePin,
                                     onLockAppNow = viewModel::lockAppNow,
                                     onUpdateDisplayName = viewModel::updateDisplayName,
-                                    onSelectPreviewRole = viewModel::setPreviewRole,
                                     onUpdateMemberRole = viewModel::updateMemberRole,
                                     onChangeThemeMode = viewModel::setThemeMode,
                                     onChangeColorPalette = viewModel::setColorPalette,
                                     onChangeActiveHours = viewModel::setArtisanActiveHours,
                                     onChangeDefaultLeadTimeDays = viewModel::setDefaultLeadTimeDays,
-                                    onPairChildRequested = { showPairChildDialog = true },
-                                    onOpenArtisansTab = { currentTab = AppTab.ARTISANS },
+                                    onOpenArtisansTab = {
+                                        if (AppTab.ARTISANS in allowedTabsForRole(effectiveRole)) {
+                                            currentTab = AppTab.ARTISANS
+                                        }
+                                    },
                                     onSignOutRequested = { showSignOutDialog = true }
+                                )
+
+                                AppTab.ACTIVATION_CODES -> ActivationCodesScreen(
+                                    effectiveRole = effectiveRole,
+                                    roleActivationCodes = roleActivationCodes,
+                                    localPlaintextCodes = localPlaintextCodes,
+                                    lastGeneratedCodeResult = lastGeneratedCodeResult,
+                                    isSubmitting = isSubmitting,
+                                    onGenerateActivationCode = { role, expDays, note ->
+                                        viewModel.generateActivationCode(role, expDays, note)
+                                    },
+                                    onRevokeActivationCode = viewModel::revokeActivationCode,
+                                    onRegenerateActivationCode = viewModel::regenerateActivationCode,
+                                    onUpdateActivationCodeNote = viewModel::updateActivationCodeNote,
+                                    onDeleteActivationCode = viewModel::deleteActivationCode,
+                                    onClearGeneratedCodeBanner = viewModel::clearGeneratedCodeBanner,
+                                    onCopyFeedback = viewModel::showFeedback,
+                                    onOpenArtisansModule = {
+                                        if (AppTab.ARTISANS in allowedTabsForRole(effectiveRole)) {
+                                            currentTab = AppTab.ARTISANS
+                                        }
+                                    },
+                                    onBackToDashboard = { currentTab = AppTab.DASHBOARD }
                                 )
                             }
                         }
@@ -606,22 +683,13 @@ fun MainAppShell(currentUserId: String) {
             }
         }
         }
+        }
     }
 
     if (isUnlocked && activeReminderPopup != null) {
         DispatchReminderPopupDialog(
             prompt = activeReminderPopup!!,
             onDismiss = viewModel::dismissReminderPopup
-        )
-    }
-
-    if (showPairChildDialog) {
-        PairChildDeviceDialog(
-            isSubmitting = isSubmitting,
-            onPairWithCode = { code ->
-                viewModel.pairChildDevice(code) { showPairChildDialog = false }
-            },
-            onDismiss = { showPairChildDialog = false }
         )
     }
 
@@ -639,6 +707,20 @@ fun MainAppShell(currentUserId: String) {
     }
 }
 
+private fun allowedTabsForRole(role: UserRole): Set<AppTab> = when (role) {
+    UserRole.ADMIN -> AppTab.entries.toSet()
+    UserRole.ORDER_MANAGER -> AppTab.entries.filter { it != AppTab.ACTIVATION_CODES }.toSet()
+    UserRole.DISPATCHER -> setOf(AppTab.DASHBOARD, AppTab.DISPATCH, AppTab.REPORTS, AppTab.SETTINGS)
+}
+
+private fun allowedBottomBarTabsForRole(role: UserRole): List<AppTab> =
+    allowedTabsForRole(role).filter {
+        it != AppTab.SETTINGS && it != AppTab.MATERIAL_CALC && it != AppTab.ACTIVATION_CODES
+    }
+
+private fun allowedRailTabsForRole(role: UserRole): List<AppTab> =
+    allowedTabsForRole(role).filter { it != AppTab.SETTINGS }
+
 private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.DASHBOARD -> if (selected) Icons.Filled.Dashboard else Icons.Outlined.Dashboard
     AppTab.TOYS -> if (selected) Icons.Filled.Inventory2 else Icons.Outlined.Inventory2
@@ -648,4 +730,5 @@ private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.DISPATCH -> if (selected) Icons.Filled.LocalShipping else Icons.Outlined.LocalShipping
     AppTab.REPORTS -> if (selected) Icons.Filled.Assessment else Icons.Outlined.Assessment
     AppTab.SETTINGS -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
+    AppTab.ACTIVATION_CODES -> if (selected) Icons.Filled.VpnKey else Icons.Outlined.VpnKey
 }

@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.model.ActivationCodeStatus
 import com.example.model.Artisan
 import com.example.model.ArtisanAssignment
 import com.example.model.ArtisanPaymentCollection
@@ -15,6 +16,7 @@ import com.example.model.MaterialItem
 import com.example.model.OrderDispatch
 import com.example.model.OrderStatus
 import com.example.model.PaymentMode
+import com.example.model.RoleActivationCode
 import com.example.model.Toy
 import com.example.model.ToyCategory
 import com.example.model.ToyMaterialEntry
@@ -22,6 +24,7 @@ import com.example.model.ToyOrder
 import com.example.model.UserProfile
 import com.example.model.UserRole
 import com.example.model.Validators
+import com.example.security.ActivationCodeCrypto
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -54,9 +57,21 @@ data class DispatchEntryDraft(
     val completedNowQty: Long
 )
 
+data class GeneratedActivationCodeResult(
+    val plaintextCode: String,
+    val record: RoleActivationCode
+)
+
+data class ActivationAttemptRecord(
+    val failedAttempts: Int = 0,
+    val lockoutTier: Int = 0,
+    val lockedUntilMillis: Long = 0L
+)
+
 interface ManufacturingRepository {
     fun observeUserProfile(uid: String): Flow<UserProfile?>
     fun observeAllUserProfiles(): Flow<List<UserProfile>>
+    fun observeRoleActivationCodes(): Flow<List<RoleActivationCode>>
     fun observeWorkspaceOwnerUid(fallbackUid: String): Flow<String>
     fun observeCategories(uid: String): Flow<List<ToyCategory>>
     fun observeMaterials(uid: String): Flow<List<MaterialItem>>
@@ -80,7 +95,32 @@ interface ManufacturingRepository {
     fun observeAllDispatchReminders(): Flow<List<DispatchReminder>>
     fun observeAllMaterialCalculations(): Flow<List<MaterialCalculationRecord>>
 
-    suspend fun ensureUserProfile(user: FirebaseUser): Result<Unit>
+    suspend fun ensureBootstrappedAdminProfile(user: FirebaseUser): Result<Unit>
+    suspend fun generateRoleActivationCode(
+        role: UserRole,
+        expiresInDays: Int?,
+        note: String
+    ): Result<GeneratedActivationCodeResult>
+    suspend fun revokeRoleActivationCode(codeHash: String): Result<Unit>
+    suspend fun regenerateRoleActivationCode(
+        oldCodeHash: String,
+        role: UserRole,
+        expiresInDays: Int?,
+        note: String
+    ): Result<GeneratedActivationCodeResult>
+    suspend fun updateRoleActivationCodeNote(
+        codeHash: String,
+        note: String
+    ): Result<Unit>
+    suspend fun deleteRoleActivationCode(codeHash: String): Result<Unit>
+    suspend fun redeemRoleActivationCode(rawCode: String): Result<UserProfile>
+    suspend fun getActivationAttemptState(uid: String): ActivationAttemptRecord?
+    suspend fun recordFailedActivationAttempt(
+        uid: String,
+        failedAttempts: Int,
+        lockoutTier: Int,
+        lockedUntilMillis: Long
+    ): Result<Unit>
     suspend fun updateUserRole(targetUid: String, newRole: UserRole): Result<Unit>
     suspend fun updateDisplayName(targetUid: String, displayName: String): Result<Unit>
 
@@ -129,6 +169,7 @@ interface ManufacturingRepository {
         mobileNo: String,
         itsNo: String,
         panNo: String,
+        aadharNumber: String,
         accountHolderName: String,
         bankName: String,
         accountNo: String,
@@ -314,6 +355,8 @@ class CrochetCraftRepository(
     }
 
     private fun userDoc(uid: String) = db.collection("users").document(uid)
+    private fun roleCodesCol() = db.collection("role_activation_codes")
+    private fun activationAttemptDoc(uid: String) = db.collection("activation_attempts").document(uid)
     private fun categoriesCol(uid: String) = userDoc(uid).collection("categories")
     private fun materialsCol(uid: String) = userDoc(uid).collection("materials")
     private fun toysCol(uid: String) = userDoc(uid).collection("toys")
@@ -435,6 +478,30 @@ class CrochetCraftRepository(
                 .map { snapshot ->
                     snapshot.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.displayName.lowercase() }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    override fun observeRoleActivationCodes(): Flow<List<RoleActivationCode>> = flow {
+        val uid = requireUserId()
+        val path = "role_activation_codes"
+        emitAll(
+            roleCodesCol()
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(RoleActivationCode::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -576,34 +643,51 @@ class CrochetCraftRepository(
             list.sortedByDescending { it.calculatedAtMillis }
         }
 
-    override suspend fun ensureUserProfile(user: FirebaseUser): Result<Unit> {
+    private suspend fun ensureWorkspacePointerIfMissing(adminUid: String, adminEmail: String) {
+        try {
+            val wsSnap = workspaceDoc().get().await()
+            val existingOwner = wsSnap.getString("ownerUid")
+            if (!wsSnap.exists() || existingOwner.isNullOrBlank()) {
+                workspaceDoc().set(
+                    mapOf(
+                        "ownerUid" to adminUid,
+                        "ownerEmail" to adminEmail.take(150),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        } catch (_: Exception) {
+            // Best-effort workspace pointer initialization
+        }
+    }
+
+    override suspend fun ensureBootstrappedAdminProfile(user: FirebaseUser): Result<Unit> {
         val path = "users/${user.uid}"
         return try {
             val uid = requireUserId()
             check(uid == user.uid) { "Authenticated UID mismatch" }
             val ref = userDoc(uid)
             val snap = ref.get().await()
-            val isBootstrappedAdmin = user.email.equals(ADMIN_EMAIL, ignoreCase = true) && user.isEmailVerified
+            val isFounderAdmin = user.email.equals(ADMIN_EMAIL, ignoreCase = true) && user.isEmailVerified
             if (!snap.exists()) {
-                val initialRole = if (isBootstrappedAdmin) {
-                    UserRole.ADMIN.name
-                } else {
-                    UserRole.ORDER_MANAGER.name
+                // Non-founder users MUST activate via a valid Activation Code; never auto-provision a role.
+                if (isFounderAdmin) {
+                    val displayName = (user.displayName?.takeIf { it.isNotBlank() }
+                        ?: user.email?.substringBefore("@")
+                        ?: "Foundation Admin").take(100)
+                    val email = (user.email ?: ADMIN_EMAIL).take(150)
+                    ref.set(
+                        mapOf(
+                            "userId" to uid,
+                            "displayName" to displayName,
+                            "email" to email,
+                            "role" to UserRole.ADMIN.name,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
                 }
-                val displayName = (user.displayName?.takeIf { it.isNotBlank() }
-                    ?: user.email?.substringBefore("@")
-                    ?: "Foundation Member").take(100)
-                val email = (user.email ?: "member@crochetcraft.local").take(150)
-                val payload = mapOf(
-                    "userId" to uid,
-                    "displayName" to displayName,
-                    "email" to email,
-                    "role" to initialRole,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                ref.set(payload).await()
-            } else if (isBootstrappedAdmin && snap.getString("role") != UserRole.ADMIN.name) {
+            } else if (isFounderAdmin && snap.getString("role") != UserRole.ADMIN.name) {
                 // Recovery safeguard: bootstrapped foundation owner retains Admin privileges
                 ref.update(
                     mapOf(
@@ -613,30 +697,395 @@ class CrochetCraftRepository(
                 ).await()
             }
 
-            // Initialize shared foundation workspace pointer when Admin signs in (if not already configured)
-            val effectiveIsAdmin = isBootstrappedAdmin || snap.getString("role") == UserRole.ADMIN.name
+            val effectiveIsAdmin = isFounderAdmin || snap.getString("role") == UserRole.ADMIN.name
             if (effectiveIsAdmin) {
-                try {
-                    val wsSnap = workspaceDoc().get().await()
-                    val existingOwner = wsSnap.getString("ownerUid")
-                    if (!wsSnap.exists() || existingOwner.isNullOrBlank()) {
-                        workspaceDoc().set(
-                            mapOf(
-                                "ownerUid" to uid,
-                                "ownerEmail" to (user.email ?: "").take(150),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
-                    }
-                } catch (_: Exception) {
-                    // Best-effort workspace pointer initialization
-                }
+                ensureWorkspacePointerIfMissing(uid, user.email.orEmpty())
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun generateRoleActivationCode(
+        role: UserRole,
+        expiresInDays: Int?,
+        note: String
+    ): Result<GeneratedActivationCodeResult> {
+        val path = "role_activation_codes"
+        return try {
+            val actorUid = requireUserId()
+            check(isAdminActor(actorUid)) { "Only an Admin can generate role activation codes." }
+            val audit = resolveActorAudit(actorUid)
+            val plaintext = ActivationCodeCrypto.generateRoleActivationCode()
+            val normalized = ActivationCodeCrypto.normalizeCode(plaintext)
+            val codeHash = ActivationCodeCrypto.sha256Hex(normalized)
+            val preview = ActivationCodeCrypto.maskPreview(plaintext)
+            val nowMillis = System.currentTimeMillis()
+            val expiresAtMillis = if (expiresInDays != null && expiresInDays > 0) {
+                nowMillis + expiresInDays.toLong() * 86_400_000L
+            } else 0L
+            val cleanNote = note.trim().take(300)
+
+            val payload = mapOf(
+                "codeHash" to codeHash,
+                "codePreview" to preview,
+                "role" to role.name,
+                "status" to "ACTIVE",
+                "assignedEmail" to "",
+                "issuedByUid" to actorUid,
+                "issuedByName" to audit.name,
+                "usedByUid" to "",
+                "usedByEmail" to "",
+                "usedAtMillis" to 0L,
+                "expiresAtMillis" to expiresAtMillis,
+                "note" to cleanNote,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            roleCodesCol().document(codeHash).set(payload).await()
+            Result.success(
+                GeneratedActivationCodeResult(
+                    plaintextCode = plaintext,
+                    record = RoleActivationCode(
+                        id = codeHash,
+                        codeHash = codeHash,
+                        codePreview = preview,
+                        role = role.name,
+                        status = "ACTIVE",
+                        assignedEmail = "",
+                        issuedByUid = actorUid,
+                        issuedByName = audit.name,
+                        expiresAtMillis = expiresAtMillis,
+                        note = cleanNote
+                    )
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun revokeRoleActivationCode(codeHash: String): Result<Unit> {
+        val path = "role_activation_codes/$codeHash"
+        return try {
+            val actorUid = requireUserId()
+            check(isAdminActor(actorUid)) { "Only an Admin can revoke activation codes." }
+            require(codeHash.matches(Regex("^[a-f0-9]{64}$"))) { "Invalid activation code reference." }
+            val snap = roleCodesCol().document(codeHash).get().await()
+            val existingStatus = snap.getString("status")
+            check(snap.exists()) { "Activation code not found." }
+            check(existingStatus == "ACTIVE") { "Only active codes can be revoked." }
+            roleCodesCol().document(codeHash).update(
+                mapOf(
+                    "status" to "REVOKED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun regenerateRoleActivationCode(
+        oldCodeHash: String,
+        role: UserRole,
+        expiresInDays: Int?,
+        note: String
+    ): Result<GeneratedActivationCodeResult> {
+        val path = "role_activation_codes"
+        return try {
+            val actorUid = requireUserId()
+            check(isAdminActor(actorUid)) { "Only an Admin can regenerate activation codes." }
+            val audit = resolveActorAudit(actorUid)
+            val plaintext = ActivationCodeCrypto.generateRoleActivationCode()
+            val normalized = ActivationCodeCrypto.normalizeCode(plaintext)
+            val newHash = ActivationCodeCrypto.sha256Hex(normalized)
+            val preview = ActivationCodeCrypto.maskPreview(plaintext)
+            val nowMillis = System.currentTimeMillis()
+            val expiresAtMillis = if (expiresInDays != null && expiresInDays > 0) {
+                nowMillis + expiresInDays.toLong() * 86_400_000L
+            } else 0L
+            val cleanNote = note.trim().take(300)
+
+            val batch = db.batch()
+            if (oldCodeHash.matches(Regex("^[a-f0-9]{64}$"))) {
+                val oldSnap = roleCodesCol().document(oldCodeHash).get().await()
+                if (oldSnap.exists() && oldSnap.getString("status") == "ACTIVE") {
+                    batch.update(
+                        roleCodesCol().document(oldCodeHash),
+                        mapOf(
+                            "status" to "REVOKED",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+            val payload = mapOf(
+                "codeHash" to newHash,
+                "codePreview" to preview,
+                "role" to role.name,
+                "status" to "ACTIVE",
+                "assignedEmail" to "",
+                "issuedByUid" to actorUid,
+                "issuedByName" to audit.name,
+                "usedByUid" to "",
+                "usedByEmail" to "",
+                "usedAtMillis" to 0L,
+                "expiresAtMillis" to expiresAtMillis,
+                "note" to cleanNote,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            batch.set(roleCodesCol().document(newHash), payload)
+            batch.commit().await()
+            Result.success(
+                GeneratedActivationCodeResult(
+                    plaintextCode = plaintext,
+                    record = RoleActivationCode(
+                        id = newHash,
+                        codeHash = newHash,
+                        codePreview = preview,
+                        role = role.name,
+                        status = "ACTIVE",
+                        assignedEmail = "",
+                        issuedByUid = actorUid,
+                        issuedByName = audit.name,
+                        expiresAtMillis = expiresAtMillis,
+                        note = cleanNote
+                    )
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateRoleActivationCodeNote(
+        codeHash: String,
+        note: String
+    ): Result<Unit> {
+        val path = "role_activation_codes/$codeHash"
+        return try {
+            val actorUid = requireUserId()
+            check(isAdminActor(actorUid)) { "Only an Admin can edit activation code notes." }
+            require(codeHash.matches(Regex("^[a-f0-9]{64}$"))) { "Invalid activation code reference." }
+            val snap = roleCodesCol().document(codeHash).get().await()
+            check(snap.exists()) { "Activation code not found." }
+            roleCodesCol().document(codeHash).update(
+                mapOf(
+                    "note" to note.trim().take(300),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteRoleActivationCode(codeHash: String): Result<Unit> {
+        val path = "role_activation_codes/$codeHash"
+        return try {
+            val actorUid = requireUserId()
+            check(isAdminActor(actorUid)) { "Only an Admin can delete activation codes." }
+            require(codeHash.matches(Regex("^[a-f0-9]{64}$"))) { "Invalid activation code reference." }
+            val snap = roleCodesCol().document(codeHash).get().await()
+            check(snap.exists()) { "Activation code not found." }
+            check(snap.getString("status") != ActivationCodeStatus.USED.name) {
+                "Used activation codes cannot be deleted."
+            }
+            roleCodesCol().document(codeHash).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun redeemRoleActivationCode(rawCode: String): Result<UserProfile> {
+        val path = "role_activation_codes"
+        return try {
+            val user = auth.currentUser
+                ?: throw IllegalStateException("Please sign in with Google before entering an activation code.")
+            val uid = user.uid
+            val normalized = ActivationCodeCrypto.normalizeCode(rawCode)
+            require(normalized.matches(Regex("^AC[A-Z0-9]{8,16}$"))) {
+                "Invalid activation code format."
+            }
+            val codeHash = ActivationCodeCrypto.sha256Hex(normalized)
+
+            val now = System.currentTimeMillis()
+            val attemptSnap = try {
+                activationAttemptDoc(uid).get().await()
+            } catch (_: Exception) {
+                null
+            }
+            val lockedUntil = attemptSnap?.getLong("lockedUntilMillis") ?: 0L
+            if (lockedUntil > now) {
+                val remSec = ((lockedUntil - now) / 1000L).coerceAtLeast(1L)
+                throw IllegalStateException("Too many failed attempts. Please wait ${remSec}s before trying again.")
+            }
+
+            val codeSnap = roleCodesCol().document(codeHash).get().await()
+            if (!codeSnap.exists()) {
+                throw IllegalArgumentException("Activation code not found or invalid. Check the code with your Admin.")
+            }
+            val codeRecord = codeSnap.toObject(
+                RoleActivationCode::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ) ?: throw IllegalArgumentException("Invalid activation code record.")
+
+            when (codeRecord.status) {
+                "REVOKED" -> throw IllegalArgumentException("This activation code has been revoked by an Admin.")
+                "USED" -> throw IllegalArgumentException("This activation code has already been redeemed.")
+            }
+            if (codeRecord.expiresAtMillis > 0L && codeRecord.expiresAtMillis <= now) {
+                throw IllegalArgumentException("This activation code has expired. Request a regenerated code from an Admin.")
+            }
+
+            val userEmail = (user.email ?: "").trim().take(150)
+
+            val displayName = (user.displayName?.takeIf { it.isNotBlank() }
+                ?: userEmail.substringBefore("@").takeIf { it.isNotBlank() }
+                ?: "Studio Member").take(100)
+            val safeEmail = userEmail.ifBlank { "member@crochetcraft.local" }
+            val assignedRole = codeRecord.roleEnum
+
+            val batch = db.batch()
+            batch.update(
+                roleCodesCol().document(codeHash),
+                mapOf(
+                    "status" to "USED",
+                    "usedByUid" to uid,
+                    "usedByEmail" to safeEmail,
+                    "usedAtMillis" to now,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                userDoc(uid),
+                mapOf(
+                    "userId" to uid,
+                    "displayName" to displayName,
+                    "email" to safeEmail,
+                    "role" to assignedRole.name,
+                    "activationCodeHash" to codeHash,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (attemptSnap?.exists() == true) {
+                batch.update(
+                    activationAttemptDoc(uid),
+                    mapOf(
+                        "failedAttempts" to 0,
+                        "lockoutTier" to 0,
+                        "lockedUntilMillis" to 0L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+
+            if (assignedRole == UserRole.ADMIN) {
+                ensureWorkspacePointerIfMissing(uid, safeEmail)
+            }
+
+            Result.success(
+                UserProfile(
+                    id = uid,
+                    userId = uid,
+                    displayName = displayName,
+                    email = safeEmail,
+                    role = assignedRole.name,
+                    activationCodeHash = codeHash
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun getActivationAttemptState(uid: String): ActivationAttemptRecord? {
+        return try {
+            val snap = activationAttemptDoc(uid).get().await()
+            if (!snap.exists()) null
+            else ActivationAttemptRecord(
+                failedAttempts = (snap.getLong("failedAttempts") ?: 0L).toInt(),
+                lockoutTier = (snap.getLong("lockoutTier") ?: 0L).toInt(),
+                lockedUntilMillis = snap.getLong("lockedUntilMillis") ?: 0L
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    override suspend fun recordFailedActivationAttempt(
+        uid: String,
+        failedAttempts: Int,
+        lockoutTier: Int,
+        lockedUntilMillis: Long
+    ): Result<Unit> {
+        val path = "activation_attempts/$uid"
+        return try {
+            val actorUid = requireUserId()
+            check(actorUid == uid) { "UID mismatch" }
+            val ref = activationAttemptDoc(uid)
+            val snap = ref.get().await()
+            val safeFailures = failedAttempts.coerceAtLeast(1).coerceAtMost(100)
+            val safeTier = lockoutTier.coerceIn(0, 20)
+            val safeUntil = lockedUntilMillis.coerceAtLeast(0L)
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "failedAttempts" to safeFailures,
+                        "lockoutTier" to safeTier,
+                        "lockedUntilMillis" to safeUntil,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val prevFailures = (snap.getLong("failedAttempts") ?: 0L).toInt()
+                val nextFailures = maxOf(prevFailures + 1, safeFailures).coerceAtMost(100)
+                val prevTier = (snap.getLong("lockoutTier") ?: 0L).toInt()
+                val prevUntil = snap.getLong("lockedUntilMillis") ?: 0L
+                ref.update(
+                    mapOf(
+                        "failedAttempts" to nextFailures,
+                        "lockoutTier" to maxOf(prevTier, safeTier),
+                        "lockedUntilMillis" to maxOf(prevUntil, safeUntil),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -1007,6 +1456,7 @@ class CrochetCraftRepository(
             mobileNo = artisan.mobileNo,
             itsNo = artisan.itsNo,
             panNo = artisan.panNo,
+            aadharNumber = artisan.aadharNumber,
             accountHolderName = artisan.accountHolderName,
             bankName = artisan.bankName,
             accountNo = artisan.accountNo,
@@ -1026,6 +1476,7 @@ class CrochetCraftRepository(
         mobileNo: String,
         itsNo: String,
         panNo: String,
+        aadharNumber: String,
         accountHolderName: String,
         bankName: String,
         accountNo: String,
@@ -1042,12 +1493,14 @@ class CrochetCraftRepository(
             val actorUid = requireUserId()
             val cleanPhoto = photoUri?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
             val cleanPan = panNo.trim().uppercase()
+            val cleanAadhar = aadharNumber.trim()
             val cleanIfsc = ifscCode.trim().uppercase()
             val cleanEmail = artisanEmail.trim().take(150)
             require(artisanName.trim().isNotEmpty()) { "Artisan name is required" }
             require(mobileNo.trim().matches(Regex("^[0-9]{10}$"))) { "Invalid mobile number" }
             require(itsNo.trim().isNotEmpty()) { "ITS No. is required" }
             require(cleanPan.matches(Regex("^[A-Z]{5}[0-9]{4}[A-Z]$"))) { "Invalid PAN" }
+            require(cleanAadhar.matches(Regex("^[0-9]{12}$"))) { "Invalid Aadhar Number" }
             require(accountHolderName.trim().isNotEmpty() && bankName.trim().isNotEmpty()) { "Bank info required" }
             require(accountNo.trim().matches(Regex("^[0-9]{6,24}$"))) { "Invalid account number" }
             require(branch.trim().isNotEmpty()) { "Branch is required" }
@@ -1067,6 +1520,7 @@ class CrochetCraftRepository(
                     "mobileNo" to mobileNo.trim(),
                     "itsNo" to itsNo.trim(),
                     "panNo" to cleanPan,
+                    "aadharNumber" to cleanAadhar,
                     "accountHolderName" to accountHolderName.trim(),
                     "bankName" to bankName.trim(),
                     "accountNo" to accountNo.trim(),
@@ -1092,6 +1546,7 @@ class CrochetCraftRepository(
                     "mobileNo" to mobileNo.trim(),
                     "itsNo" to itsNo.trim(),
                     "panNo" to cleanPan,
+                    "aadharNumber" to cleanAadhar,
                     "accountHolderName" to accountHolderName.trim(),
                     "bankName" to bankName.trim(),
                     "accountNo" to accountNo.trim(),

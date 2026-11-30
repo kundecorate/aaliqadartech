@@ -1,6 +1,6 @@
 {
   "name": "Crochet Craft",
-  "description": "Handmade crochet toy manufacturing, artisan assignment, dispatch tracking, and reporting management app.",
+  "description": "Handmade crochet toy manufacturing, artisan assignment, dispatch tracking, and reporting management app. Developed by Aliasgar Mohammed Husain Maimoon (AaliQadar Tech).",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

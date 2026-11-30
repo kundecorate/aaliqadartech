@@ -43,6 +43,13 @@ import com.example.model.formatInr
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.example.data.GeneratedActivationCodeResult
+import com.example.model.RoleActivationCode
+import com.example.security.ActivationCodeCrypto
+import com.example.security.ActivationCodeRoute
+import com.example.security.ActivationLockoutSnapshot
+import com.example.security.ActivationRateLimiter
+import com.example.security.AdminIssuedCodeCache
 import com.example.security.PinActionResult
 import com.example.security.PinSecurityCoordinator
 import com.example.security.PinSecurityState
@@ -70,6 +77,13 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+sealed interface ActivationSessionState {
+    data object Loading : ActivationSessionState
+    data class Unactivated(val statusError: String? = null) : ActivationSessionState
+    data class ActivatedMother(val profile: UserProfile) : ActivationSessionState
+    data class ActivatedArtisan(val session: ArtisanChildSession) : ActivationSessionState
+}
+
 data class ReportFilterState(
     val periodFilter: ReportPeriodFilter = ReportPeriodFilter.MONTH,
     val groupBy: ReportGroupBy = ReportGroupBy.CATEGORY,
@@ -84,7 +98,9 @@ class MainViewModel(
     private val themePreferences: ThemePreferences,
     networkObserver: NetworkStatusObserver,
     private val currentUserId: String,
-    private val pinSecurityCoordinator: PinSecurityCoordinator
+    private val pinSecurityCoordinator: PinSecurityCoordinator,
+    private val activationRateLimiter: ActivationRateLimiter,
+    private val adminIssuedCodeCache: AdminIssuedCodeCache? = null
 ) : ViewModel() {
 
     private companion object {
@@ -93,14 +109,47 @@ class MainViewModel(
     }
 
     val pinSecurityState: StateFlow<PinSecurityState> = pinSecurityCoordinator.state
+    val activationLockoutState: StateFlow<ActivationLockoutSnapshot> = activationRateLimiter.state
 
     private val _isPinBusy = MutableStateFlow(false)
     val isPinBusy: StateFlow<Boolean> = _isPinBusy.asStateFlow()
 
+    private val _bootstrapComplete = MutableStateFlow(false)
+    private val _bootstrapError = MutableStateFlow<String?>(null)
+    private val _activationError = MutableStateFlow<String?>(null)
+    val activationError: StateFlow<String?> = _activationError.asStateFlow()
+
+    private val _isActivatingCode = MutableStateFlow(false)
+    val isActivatingCode: StateFlow<Boolean> = _isActivatingCode.asStateFlow()
+
+    private val _lastGeneratedCodeResult = MutableStateFlow<GeneratedActivationCodeResult?>(null)
+    val lastGeneratedCodeResult: StateFlow<GeneratedActivationCodeResult?> = _lastGeneratedCodeResult.asStateFlow()
+
+    private val _localPlaintextCodes = MutableStateFlow<Map<String, String>>(emptyMap())
+    val localPlaintextCodes: StateFlow<Map<String, String>> = _localPlaintextCodes.asStateFlow()
+
     init {
-        Firebase.auth.currentUser?.let { user ->
+        val currentUser = Firebase.auth.currentUser
+        if (currentUser != null) {
             viewModelScope.launch {
-                repository.ensureUserProfile(user)
+                val res = repository.ensureBootstrappedAdminProfile(currentUser)
+                if (res.isFailure && isBootstrappedAdmin) {
+                    _bootstrapError.value = res.exceptionOrNull()?.localizedMessage
+                        ?: "Failed to initialize Admin session"
+                }
+                _bootstrapComplete.value = true
+            }
+        } else {
+            _bootstrapComplete.value = true
+        }
+        viewModelScope.launch {
+            activationRateLimiter.initialize()
+            repository.getActivationAttemptState(currentUserId)?.let { backendState ->
+                activationRateLimiter.syncFromBackend(
+                    failedAttempts = backendState.failedAttempts,
+                    lockoutTier = backendState.lockoutTier,
+                    lockedUntilWallMs = backendState.lockedUntilMillis
+                )
             }
         }
         viewModelScope.launch {
@@ -109,6 +158,7 @@ class MainViewModel(
             while (isActive) {
                 delay(1000L)
                 pinSecurityCoordinator.evaluateTickAndSession()
+                activationRateLimiter.evaluateTick()
                 if (popupEvalCounter % 15 == 0) {
                     evaluateArtisanReminderPopup()
                 }
@@ -149,10 +199,32 @@ class MainViewModel(
     val userProfileState: StateFlow<UiState<UserProfile?>> =
         repository.observeUserProfile(currentUserId).toUiStateFlow("profile")
 
-    val activeChildSession: StateFlow<ArtisanChildSession?> =
+    private val activeChildSessionState: StateFlow<UiState<ArtisanChildSession?>> =
         childSyncRepository.observeActiveChildSession(currentUserId)
-            .catch { emit(null) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+            .toUiStateFlow("child_session")
+
+    val activeChildSession: StateFlow<ArtisanChildSession?> = activeChildSessionState
+        .map { (it as? UiState.Success)?.data }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
+    val activationSessionState: StateFlow<ActivationSessionState> = combine(
+        userProfileState,
+        activeChildSessionState,
+        _bootstrapComplete,
+        _bootstrapError
+    ) { profileUi, childUi, bootstrapped, bootErr ->
+        val childSession = (childUi as? UiState.Success)?.data
+        val profile = (profileUi as? UiState.Success)?.data
+        when {
+            !bootstrapped && isBootstrappedAdmin -> ActivationSessionState.Loading
+            childUi is UiState.Loading || profileUi is UiState.Loading -> ActivationSessionState.Loading
+            childSession != null -> ActivationSessionState.ActivatedArtisan(childSession)
+            profile != null -> ActivationSessionState.ActivatedMother(profile)
+            profileUi is UiState.Error -> ActivationSessionState.Unactivated(profileUi.message)
+            isBootstrappedAdmin && bootErr != null -> ActivationSessionState.Unactivated(bootErr)
+            else -> ActivationSessionState.Unactivated(null)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ActivationSessionState.Loading)
 
     val workspaceOwnerUid: StateFlow<String> = userProfileState
         .flatMapLatest { profileUi ->
@@ -168,10 +240,12 @@ class MainViewModel(
 
     private val motherAccessMode: Flow<MotherAccessMode> = combine(
         userProfileState,
-        activeChildSession,
+        activeChildSessionState,
         workspaceOwnerUid
-    ) { profileUi, childSession, workspaceUid ->
+    ) { profileUi, childUi, workspaceUid ->
+        val childSession = (childUi as? UiState.Success)?.data
         when {
+            childUi is UiState.Loading -> MotherAccessMode.WaitingForProfile
             childSession != null -> MotherAccessMode.ChildDevice
             isBootstrappedAdmin -> MotherAccessMode.AdminOrgWide
             profileUi is UiState.Loading -> MotherAccessMode.WaitingForProfile
@@ -183,7 +257,6 @@ class MainViewModel(
                     else -> MotherAccessMode.TeamWorkspace(workspaceUid.ifBlank { currentUserId })
                 }
             }
-            profileUi is UiState.Error -> MotherAccessMode.TeamWorkspace(workspaceUid.ifBlank { currentUserId })
             else -> MotherAccessMode.WaitingForProfile
         }
     }
@@ -313,17 +386,13 @@ class MainViewModel(
     private val _activeReminderPopup = MutableStateFlow<ReminderPopupPrompt?>(null)
     val activeReminderPopup: StateFlow<ReminderPopupPrompt?> = _activeReminderPopup.asStateFlow()
 
-    private val _previewRole = MutableStateFlow<UserRole?>(null)
-    val previewRole: StateFlow<UserRole?> = _previewRole.asStateFlow()
-
-    val effectiveRole: StateFlow<UserRole> = combine(userProfileState, _previewRole) { profileUi, preview ->
-        val defaultRole = if (isBootstrappedAdmin) UserRole.ADMIN else UserRole.ORDER_MANAGER
-        val actual = (profileUi as? UiState.Success)?.data?.roleEnum ?: defaultRole
-        if (actual == UserRole.ADMIN && preview != null) preview else actual
+    val effectiveRole: StateFlow<UserRole> = userProfileState.map { profileUi ->
+        val fallback = if (isBootstrappedAdmin) UserRole.ADMIN else UserRole.DISPATCHER
+        (profileUi as? UiState.Success)?.data?.roleEnum ?: fallback
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        if (isBootstrappedAdmin) UserRole.ADMIN else UserRole.ORDER_MANAGER
+        if (isBootstrappedAdmin) UserRole.ADMIN else UserRole.DISPATCHER
     )
 
     val allUsersState: StateFlow<UiState<List<UserProfile>>> = userProfileState
@@ -338,6 +407,32 @@ class MainViewModel(
                             .firstOrNull()
                         if (fsErr == null && err is CancellationException) throw err
                         emit(UiState.Success(emptyList()))
+                    }
+            } else {
+                flowOf(UiState.Success(emptyList()))
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
+
+    val roleActivationCodesState: StateFlow<UiState<List<RoleActivationCode>>> = userProfileState
+        .flatMapLatest { profileUi ->
+            val actual = (profileUi as? UiState.Success)?.data?.roleEnum
+            if (isBootstrappedAdmin || actual == UserRole.ADMIN) {
+                repository.observeRoleActivationCodes()
+                    .map<List<RoleActivationCode>, UiState<List<RoleActivationCode>>> { codes ->
+                        if (adminIssuedCodeCache != null && codes.isNotEmpty()) {
+                            _localPlaintextCodes.value = adminIssuedCodeCache.getAllForHashes(
+                                codes.mapNotNull { it.codeHash.takeIf { h -> h.isNotBlank() } }
+                            )
+                        }
+                        UiState.Success(codes)
+                    }
+                    .catch { err ->
+                        val fsErr = generateSequence(err) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (fsErr == null && err is CancellationException) throw err
+                        emit(UiState.Error(err.localizedMessage ?: "Failed to load activation codes"))
                     }
             } else {
                 flowOf(UiState.Success(emptyList()))
@@ -404,8 +499,215 @@ class MainViewModel(
         }
     }
 
-    fun setPreviewRole(role: UserRole?) {
-        _previewRole.value = role
+    fun clearActivationError() {
+        _activationError.value = null
+    }
+
+    fun clearGeneratedCodeBanner() {
+        _lastGeneratedCodeResult.value = null
+    }
+
+    fun submitActivationCode(rawCode: String) {
+        val currentLock = activationLockoutState.value
+        if (currentLock.isLockedOut) {
+            _activationError.value = "Too many failed attempts. Try again in ${currentLock.remainingLockSeconds}s."
+            return
+        }
+        val cleanTrimmed = rawCode.trim()
+        if (cleanTrimmed.isEmpty()) {
+            _activationError.value = "Please enter your Activation Code to continue."
+            return
+        }
+
+        viewModelScope.launch {
+            _isActivatingCode.value = true
+            _activationError.value = null
+            when (val route = ActivationCodeCrypto.classifyCode(cleanTrimmed)) {
+                is ActivationCodeRoute.Invalid -> {
+                    val nextLock = activationRateLimiter.recordFailure()
+                    repository.recordFailedActivationAttempt(
+                        uid = currentUserId,
+                        failedAttempts = nextLock.failedAttempts,
+                        lockoutTier = nextLock.lockoutTier,
+                        lockedUntilMillis = nextLock.lockUntilWallMs
+                    )
+                    val rem = ActivationRateLimiter.MAX_FAILED_ATTEMPTS - nextLock.failedAttempts
+                    _activationError.value = if (nextLock.isLockedOut) {
+                        "Too many failed attempts. Please wait ${nextLock.remainingLockSeconds}s before trying again."
+                    } else {
+                        "${route.message} ($rem attempts remaining before cooldown)"
+                    }
+                }
+                is ActivationCodeRoute.ArtisanLink -> {
+                    // Reuse existing Artisan verification & pairing workflow without creating duplicate Artisan records
+                    val res = childSyncRepository.pairChildDeviceWithCode(route.normalizedCode)
+                    res.fold(
+                        onSuccess = { session ->
+                            activationRateLimiter.resetOnSuccess()
+                            _feedbackMessage.value = "Activated as Artisan: ${session.artisanName}"
+                        },
+                        onFailure = { err ->
+                            handleActivationFailure(err.localizedMessage ?: "Invalid or inactive Artisan activation code.")
+                        }
+                    )
+                }
+                is ActivationCodeRoute.RoleActivation -> {
+                    val res = repository.redeemRoleActivationCode(route.normalizedCode)
+                    res.fold(
+                        onSuccess = { profile ->
+                            activationRateLimiter.resetOnSuccess()
+                            _feedbackMessage.value = "Welcome! Activated as ${profile.roleEnum.displayName}"
+                        },
+                        onFailure = { err ->
+                            handleActivationFailure(err.localizedMessage ?: "Invalid or expired activation code.")
+                        }
+                    )
+                }
+            }
+            _isActivatingCode.value = false
+        }
+    }
+
+    private suspend fun handleActivationFailure(baseMessage: String) {
+        val nextLock = activationRateLimiter.recordFailure()
+        repository.recordFailedActivationAttempt(
+            uid = currentUserId,
+            failedAttempts = nextLock.failedAttempts,
+            lockoutTier = nextLock.lockoutTier,
+            lockedUntilMillis = nextLock.lockUntilWallMs
+        )
+        _activationError.value = if (nextLock.isLockedOut) {
+            "$baseMessage Too many failed attempts — locked for ${nextLock.remainingLockSeconds}s."
+        } else {
+            val remaining = (ActivationRateLimiter.MAX_FAILED_ATTEMPTS - nextLock.failedAttempts).coerceAtLeast(1)
+            "$baseMessage ($remaining attempts remaining)"
+        }
+    }
+
+    fun generateActivationCode(
+        role: UserRole,
+        expiresInDays: Int?,
+        note: String,
+        onGenerated: (GeneratedActivationCodeResult) -> Unit = {}
+    ) {
+        if (!effectiveRole.value.isFullAdmin()) {
+            _feedbackMessage.value = "Only an Admin can generate activation codes"
+            return
+        }
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = repository.generateRoleActivationCode(role, expiresInDays, note)
+            _isSubmitting.value = false
+            res.fold(
+                onSuccess = { generated ->
+                    adminIssuedCodeCache?.put(generated.record.codeHash, generated.plaintextCode)
+                    _localPlaintextCodes.value = _localPlaintextCodes.value + (generated.record.codeHash to generated.plaintextCode)
+                    _lastGeneratedCodeResult.value = generated
+                    _feedbackMessage.value = "${role.displayName} activation code ready to share"
+                    onGenerated(generated)
+                },
+                onFailure = { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Failed to generate activation code"
+                }
+            )
+        }
+    }
+
+    fun revokeActivationCode(codeHash: String) {
+        if (!effectiveRole.value.isFullAdmin()) {
+            _feedbackMessage.value = "Only an Admin can revoke activation codes"
+            return
+        }
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = repository.revokeRoleActivationCode(codeHash)
+            _isSubmitting.value = false
+            _feedbackMessage.value = res.fold(
+                onSuccess = { "Activation code revoked" },
+                onFailure = { it.localizedMessage ?: "Failed to revoke activation code" }
+            )
+        }
+    }
+
+    fun regenerateActivationCode(
+        oldCode: RoleActivationCode,
+        expiresInDays: Int? = 30
+    ) {
+        if (!effectiveRole.value.isFullAdmin()) {
+            _feedbackMessage.value = "Only an Admin can regenerate activation codes"
+            return
+        }
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = repository.regenerateRoleActivationCode(
+                oldCodeHash = oldCode.codeHash,
+                role = oldCode.roleEnum,
+                expiresInDays = expiresInDays,
+                note = oldCode.note
+            )
+            _isSubmitting.value = false
+            res.fold(
+                onSuccess = { generated ->
+                    adminIssuedCodeCache?.put(generated.record.codeHash, generated.plaintextCode)
+                    _localPlaintextCodes.value = _localPlaintextCodes.value + (generated.record.codeHash to generated.plaintextCode)
+                    _lastGeneratedCodeResult.value = generated
+                    _feedbackMessage.value = "Fresh ${oldCode.roleEnum.displayName} code generated (previous code revoked)"
+                },
+                onFailure = { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Failed to regenerate activation code"
+                }
+            )
+        }
+    }
+
+    fun updateActivationCodeNote(
+        codeHash: String,
+        note: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!effectiveRole.value.isFullAdmin()) {
+            _feedbackMessage.value = "Only an Admin can update code notes"
+            return
+        }
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = repository.updateRoleActivationCodeNote(codeHash, note)
+            _isSubmitting.value = false
+            res.fold(
+                onSuccess = {
+                    _feedbackMessage.value = "Activation code note updated"
+                    onSuccess()
+                },
+                onFailure = { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Failed to update note"
+                }
+            )
+        }
+    }
+
+    fun deleteActivationCode(codeHash: String) {
+        if (!effectiveRole.value.isFullAdmin()) {
+            _feedbackMessage.value = "Only an Admin can delete activation codes"
+            return
+        }
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = repository.deleteRoleActivationCode(codeHash)
+            _isSubmitting.value = false
+            res.fold(
+                onSuccess = {
+                    adminIssuedCodeCache?.remove(codeHash)
+                    _localPlaintextCodes.value = _localPlaintextCodes.value - codeHash
+                    if (_lastGeneratedCodeResult.value?.record?.codeHash == codeHash) {
+                        _lastGeneratedCodeResult.value = null
+                    }
+                    _feedbackMessage.value = "Unused activation code deleted"
+                },
+                onFailure = { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Failed to delete activation code"
+                }
+            )
+        }
     }
 
     fun setPreviewChildArtisan(artisan: Artisan?) {
@@ -594,12 +896,7 @@ class MainViewModel(
             val res = repository.updateUserRole(targetUid, newRole)
             _isSubmitting.value = false
             _feedbackMessage.value = res.fold(
-                onSuccess = {
-                    if (targetUid == currentUserId) {
-                        _previewRole.value = null
-                    }
-                    "Role updated to ${newRole.displayName}"
-                },
+                onSuccess = { "Role updated to ${newRole.displayName}" },
                 onFailure = { it.localizedMessage ?: "Failed to update role" }
             )
         }
@@ -770,6 +1067,7 @@ class MainViewModel(
         mobileNo: String,
         itsNo: String,
         panNo: String,
+        aadharNumber: String,
         accountHolderName: String,
         bankName: String,
         accountNo: String,
@@ -787,7 +1085,7 @@ class MainViewModel(
         viewModelScope.launch {
             _isSubmitting.value = true
             val res = repository.saveArtisan(
-                editingId, photoUri, artisanName, mobileNo, itsNo, panNo,
+                editingId, photoUri, artisanName, mobileNo, itsNo, panNo, aadharNumber,
                 accountHolderName, bankName, accountNo, branch, ifscCode,
                 backupContactName, backupContactNumber, artisanEmail, active,
                 ownerUid = ownerUid

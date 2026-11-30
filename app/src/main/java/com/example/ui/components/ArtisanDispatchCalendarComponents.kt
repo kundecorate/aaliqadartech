@@ -645,6 +645,7 @@ fun DispatchReminderPopupDialog(
             )
         },
         title = "Dispatch Reminder (${prompt.slotIndex + 1}/3 Today)",
+        compact = true,
         confirmButton = {
             Button(
                 onClick = onDismiss,

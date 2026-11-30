@@ -40,6 +40,11 @@ class ValidatorsAndReportTest {
         assertNotNull(Validators.validateMobileNo("98765"))
         assertNull(Validators.validatePanNo("ABCDE1234F"))
         assertNotNull(Validators.validatePanNo("ABC1234567"))
+        assertNull(Validators.validateAadharNo("123456789012"))
+        assertNotNull(Validators.validateAadharNo(""))
+        assertNotNull(Validators.validateAadharNo("12345678901"))
+        assertNotNull(Validators.validateAadharNo("1234567890123"))
+        assertNotNull(Validators.validateAadharNo("12345678901A"))
         assertNull(Validators.validateIfscCode("SBIN0001234"))
         assertNotNull(Validators.validateIfscCode("SBIN1001234"))
     }

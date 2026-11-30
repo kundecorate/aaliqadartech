@@ -74,6 +74,7 @@ import com.example.model.ReportSummary
 import com.example.model.UserRole
 import com.example.model.formatDate
 import com.example.model.formatInr
+import com.example.ui.components.AppFormDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -1074,24 +1075,10 @@ private fun CustomDateRangeDialog(
     var endMillis by remember { mutableStateOf(initialEnd) }
     val invalid = endMillis < startMillis
 
-    AlertDialog(
+    AppFormDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Custom Date Range") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                DatePickerField(
-                    label = "Start Date",
-                    selectedMillis = startMillis,
-                    onDateSelected = { startMillis = it }
-                )
-                DatePickerField(
-                    label = "End Date",
-                    selectedMillis = endMillis,
-                    onDateSelected = { endMillis = it },
-                    errorMessage = if (invalid) "End date must be on or after start date" else null
-                )
-            }
-        },
+        title = "Custom Date Range",
+        compact = true,
         confirmButton = {
             Button(
                 enabled = !invalid,
@@ -1101,5 +1088,19 @@ private fun CustomDateRangeDialog(
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
+    ) {
+        DatePickerField(
+            label = "Start Date",
+            selectedMillis = startMillis,
+            onDateSelected = { startMillis = it },
+            compact = true
+        )
+        DatePickerField(
+            label = "End Date",
+            selectedMillis = endMillis,
+            onDateSelected = { endMillis = it },
+            errorMessage = if (invalid) "End date must be on or after start date" else null,
+            compact = true
+        )
+    }
 }

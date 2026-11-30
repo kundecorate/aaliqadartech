@@ -5,6 +5,7 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
+const crypto = require("node:crypto");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
@@ -95,8 +96,8 @@ test("UserProfile: prevents role self-escalation and email spoofing", async () =
     })
   );
 
-  // Regular user creating ORDER_MANAGER succeeds; updating own role fails
-  await assertSucceeds(
+  // Unactivated user CANNOT self-provision ORDER_MANAGER without an activation code
+  await assertFails(
     aliceDb.doc(`users/${ALICE_UID}`).set({
       userId: ALICE_UID,
       displayName: "Alice",
@@ -106,9 +107,28 @@ test("UserProfile: prevents role self-escalation and email spoofing", async () =
       updatedAt: now,
     })
   );
-  await assertFails(
-    aliceDb.doc(`users/${ALICE_UID}`).update({
+
+  // Bootstrapped Admin email WITH email_verified == true CAN create ADMIN profile
+  const founderDb = testEnv
+    .authenticatedContext("founder_uid", {
+      email: "kundecorate@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+
+  await assertSucceeds(
+    founderDb.doc("users/founder_uid").set({
+      userId: "founder_uid",
+      displayName: "Founder Admin",
+      email: "kundecorate@gmail.com",
       role: "ADMIN",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    founderDb.doc("users/founder_uid").update({
+      role: "ORDER_MANAGER",
       updatedAt: new Date(Date.now() - 500),
     })
   );
@@ -230,6 +250,7 @@ test("Artisans: enforces PAN, IFSC, and 10-digit mobile regex + PII isolation", 
       mobileNo: "9876543210",
       itsNo: "ITS30495812",
       panNo: "ABCDE1234F",
+      aadharNumber: "123456789012",
       accountHolderName: "Fatima Begum",
       bankName: "State Bank of India",
       accountNo: "123456789012",
@@ -257,6 +278,20 @@ test("Artisans: enforces PAN, IFSC, and 10-digit mobile regex + PII isolation", 
     })
   );
 
+  // Invalid Aadhar (non-12-digit or non-numeric) fails
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_1").update({
+      aadharNumber: "12345",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_1").update({
+      aadharNumber: "12345678901A",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
   // Invalid PAN fails
   await assertFails(
     aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_bad_pan").set({
@@ -265,6 +300,7 @@ test("Artisans: enforces PAN, IFSC, and 10-digit mobile regex + PII isolation", 
       mobileNo: "9876543210",
       itsNo: "ITS1",
       panNo: "INVALIDPAN",
+      aadharNumber: "123456789012",
       accountHolderName: "Test",
       bankName: "SBI",
       accountNo: "123456789",
@@ -1554,6 +1590,463 @@ test("Material Calculations: validates positive toyQuantity, BOM items, team acc
   // Owner delete succeeds
   await assertSucceeds(aliceDb.doc(`users/${ALICE_UID}/material_calculations/calc_1`).delete());
 });
+
+function sha256Hex(input) {
+  return crypto.createHash("sha256").update(input, "utf8").digest("hex");
+}
+
+test("Role Activation Codes: Admin issuance, hashed storage, single-use atomic claim for ADMIN/ORDER_MANAGER/DISPATCHER, revocation, expiry & lockout", async () => {
+  const now = new Date(Date.now() - 2000);
+  const futureMillis = Date.now() + 3_600_000;
+  const expiredMillis = Date.now() - 1000;
+
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: "kundecorate@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const mgrDb = testEnv
+    .authenticatedContext("new_mgr_uid", {
+      email: "manager1@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const dispDb = testEnv
+    .authenticatedContext("new_disp_uid", {
+      email: "dispatch1@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const coAdminDb = testEnv
+    .authenticatedContext("new_coadmin_uid", {
+      email: "coadmin@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const wrongUserDb = testEnv
+    .authenticatedContext("wrong_uid", {
+      email: "intruder@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+
+  const mgrCodeHash = sha256Hex("ACMGR1111AAAA");
+  const dispCodeHash = sha256Hex("ACDSP2222BBBB");
+  const adminCodeHash = sha256Hex("ACADM3333CCCC");
+  const revokedCodeHash = sha256Hex("ACREV4444DDDD");
+  const expiredCodeHash = sha256Hex("ACEXP5555EEEE");
+
+  // 1. Non-admin cannot generate or list activation codes
+  await assertFails(
+    mgrDb.doc(`role_activation_codes/${mgrCodeHash}`).set({
+      codeHash: mgrCodeHash,
+      codePreview: "AC-••••-••••-AAAA",
+      role: "ORDER_MANAGER",
+      status: "ACTIVE",
+      assignedEmail: "",
+      issuedByUid: "new_mgr_uid",
+      issuedByName: "Meera",
+      usedByUid: "",
+      usedByEmail: "",
+      usedAtMillis: 0,
+      expiresAtMillis: futureMillis,
+      note: "Mgr onboarding",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(mgrDb.collection("role_activation_codes").get());
+
+  // Admin cannot create a code bound to a specific Gmail
+  await assertFails(
+    adminDb.doc(`role_activation_codes/${mgrCodeHash}`).set({
+      codeHash: mgrCodeHash,
+      codePreview: "AC-••••-••••-AAAA",
+      role: "ORDER_MANAGER",
+      status: "ACTIVE",
+      assignedEmail: "manager1@gmail.com",
+      issuedByUid: ADMIN_UID,
+      issuedByName: "Studio Admin",
+      usedByUid: "",
+      usedByEmail: "",
+      usedAtMillis: 0,
+      expiresAtMillis: futureMillis,
+      note: "Mgr onboarding",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 2. Admin generates unbound codes for ORDER_MANAGER, DISPATCHER, ADMIN, REVOKED, EXPIRED
+  await assertSucceeds(
+    adminDb.doc(`role_activation_codes/${mgrCodeHash}`).set({
+      codeHash: mgrCodeHash,
+      codePreview: "AC-••••-••••-AAAA",
+      role: "ORDER_MANAGER",
+      status: "ACTIVE",
+      assignedEmail: "",
+      issuedByUid: ADMIN_UID,
+      issuedByName: "Studio Admin",
+      usedByUid: "",
+      usedByEmail: "",
+      usedAtMillis: 0,
+      expiresAtMillis: futureMillis,
+      note: "Mgr onboarding",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.doc(`role_activation_codes/${dispCodeHash}`).set({
+      codeHash: dispCodeHash,
+      codePreview: "AC-••••-••••-BBBB",
+      role: "DISPATCHER",
+      status: "ACTIVE",
+      assignedEmail: "",
+      issuedByUid: ADMIN_UID,
+      issuedByName: "Studio Admin",
+      usedByUid: "",
+      usedByEmail: "",
+      usedAtMillis: 0,
+      expiresAtMillis: 0,
+      note: "Dispatcher slot",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.doc(`role_activation_codes/${adminCodeHash}`).set({
+      codeHash: adminCodeHash,
+      codePreview: "AC-••••-••••-CCCC",
+      role: "ADMIN",
+      status: "ACTIVE",
+      assignedEmail: "",
+      issuedByUid: ADMIN_UID,
+      issuedByName: "Studio Admin",
+      usedByUid: "",
+      usedByEmail: "",
+      usedAtMillis: 0,
+      expiresAtMillis: futureMillis,
+      note: "Co-Admin invite",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.doc(`role_activation_codes/${revokedCodeHash}`).set({
+      codeHash: revokedCodeHash,
+      codePreview: "AC-••••-••••-DDDD",
+      role: "ORDER_MANAGER",
+      status: "ACTIVE",
+      assignedEmail: "",
+      issuedByUid: ADMIN_UID,
+      issuedByName: "Studio Admin",
+      usedByUid: "",
+      usedByEmail: "",
+      usedAtMillis: 0,
+      expiresAtMillis: 0,
+      note: "To be revoked",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.doc(`role_activation_codes/${expiredCodeHash}`).set({
+      codeHash: expiredCodeHash,
+      codePreview: "AC-••••-••••-EEEE",
+      role: "DISPATCHER",
+      status: "ACTIVE",
+      assignedEmail: "",
+      issuedByUid: ADMIN_UID,
+      issuedByName: "Studio Admin",
+      usedByUid: "",
+      usedByEmail: "",
+      usedAtMillis: 0,
+      expiresAtMillis: expiredMillis,
+      note: "Already expired",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin can list and revoke code
+  await assertSucceeds(adminDb.collection("role_activation_codes").get());
+  await assertSucceeds(
+    adminDb.doc(`role_activation_codes/${revokedCodeHash}`).update({
+      status: "REVOKED",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // 3. Reject role escalation, revoked, expired, non-atomic claim (codes verify role directly regardless of Gmail)
+
+  // Role escalation: ORDER_MANAGER code used to create ADMIN profile MUST fail
+  const escalateBatch = mgrDb.batch();
+  escalateBatch.update(mgrDb.doc(`role_activation_codes/${mgrCodeHash}`), {
+    status: "USED",
+    usedByUid: "new_mgr_uid",
+    usedByEmail: "manager1@gmail.com",
+    usedAtMillis: Date.now() - 500,
+    updatedAt: new Date(Date.now() - 500),
+  });
+  escalateBatch.set(mgrDb.doc("users/new_mgr_uid"), {
+    userId: "new_mgr_uid",
+    displayName: "Meera",
+    email: "manager1@gmail.com",
+    role: "ADMIN",
+    activationCodeHash: mgrCodeHash,
+    createdAt: new Date(Date.now() - 500),
+    updatedAt: new Date(Date.now() - 500),
+  });
+  await assertFails(escalateBatch.commit());
+
+  // Revoked code fails
+  const revokedBatch = wrongUserDb.batch();
+  revokedBatch.update(wrongUserDb.doc(`role_activation_codes/${revokedCodeHash}`), {
+    status: "USED",
+    usedByUid: "wrong_uid",
+    usedByEmail: "intruder@gmail.com",
+    usedAtMillis: Date.now() - 500,
+    updatedAt: new Date(Date.now() - 500),
+  });
+  revokedBatch.set(wrongUserDb.doc("users/wrong_uid"), {
+    userId: "wrong_uid",
+    displayName: "Intruder",
+    email: "intruder@gmail.com",
+    role: "ORDER_MANAGER",
+    activationCodeHash: revokedCodeHash,
+    createdAt: new Date(Date.now() - 500),
+    updatedAt: new Date(Date.now() - 500),
+  });
+  await assertFails(revokedBatch.commit());
+
+  // Expired code fails
+  const expiredBatch = wrongUserDb.batch();
+  expiredBatch.update(wrongUserDb.doc(`role_activation_codes/${expiredCodeHash}`), {
+    status: "USED",
+    usedByUid: "wrong_uid",
+    usedByEmail: "intruder@gmail.com",
+    usedAtMillis: Date.now() - 500,
+    updatedAt: new Date(Date.now() - 500),
+  });
+  expiredBatch.set(wrongUserDb.doc("users/wrong_uid"), {
+    userId: "wrong_uid",
+    displayName: "Intruder",
+    email: "intruder@gmail.com",
+    role: "DISPATCHER",
+    activationCodeHash: expiredCodeHash,
+    createdAt: new Date(Date.now() - 500),
+    updatedAt: new Date(Date.now() - 500),
+  });
+  await assertFails(expiredBatch.commit());
+
+  // Non-atomic claim without user doc fails
+  await assertFails(
+    mgrDb.doc(`role_activation_codes/${mgrCodeHash}`).update({
+      status: "USED",
+      usedByUid: "new_mgr_uid",
+      usedByEmail: "manager1@gmail.com",
+      usedAtMillis: Date.now() - 500,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 4. Valid atomic activations succeed for ORDER_MANAGER, DISPATCHER, ADMIN
+  const mgrBatch = mgrDb.batch();
+  mgrBatch.update(mgrDb.doc(`role_activation_codes/${mgrCodeHash}`), {
+    status: "USED",
+    usedByUid: "new_mgr_uid",
+    usedByEmail: "manager1@gmail.com",
+    usedAtMillis: Date.now() - 500,
+    updatedAt: new Date(Date.now() - 500),
+  });
+  mgrBatch.set(mgrDb.doc("users/new_mgr_uid"), {
+    userId: "new_mgr_uid",
+    displayName: "Meera Manager",
+    email: "manager1@gmail.com",
+    role: "ORDER_MANAGER",
+    activationCodeHash: mgrCodeHash,
+    createdAt: new Date(Date.now() - 500),
+    updatedAt: new Date(Date.now() - 500),
+  });
+  await assertSucceeds(mgrBatch.commit());
+
+  const dispBatch = dispDb.batch();
+  dispBatch.update(dispDb.doc(`role_activation_codes/${dispCodeHash}`), {
+    status: "USED",
+    usedByUid: "new_disp_uid",
+    usedByEmail: "dispatch1@gmail.com",
+    usedAtMillis: Date.now() - 500,
+    updatedAt: new Date(Date.now() - 500),
+  });
+  dispBatch.set(dispDb.doc("users/new_disp_uid"), {
+    userId: "new_disp_uid",
+    displayName: "Ravi Dispatcher",
+    email: "dispatch1@gmail.com",
+    role: "DISPATCHER",
+    activationCodeHash: dispCodeHash,
+    createdAt: new Date(Date.now() - 500),
+    updatedAt: new Date(Date.now() - 500),
+  });
+  await assertSucceeds(dispBatch.commit());
+
+  const adminBatch = coAdminDb.batch();
+  adminBatch.update(coAdminDb.doc(`role_activation_codes/${adminCodeHash}`), {
+    status: "USED",
+    usedByUid: "new_coadmin_uid",
+    usedByEmail: "coadmin@gmail.com",
+    usedAtMillis: Date.now() - 500,
+    updatedAt: new Date(Date.now() - 500),
+  });
+  adminBatch.set(coAdminDb.doc("users/new_coadmin_uid"), {
+    userId: "new_coadmin_uid",
+    displayName: "Co Admin",
+    email: "coadmin@gmail.com",
+    role: "ADMIN",
+    activationCodeHash: adminCodeHash,
+    createdAt: new Date(Date.now() - 500),
+    updatedAt: new Date(Date.now() - 500),
+  });
+  await assertSucceeds(adminBatch.commit());
+
+  // 5. Already-activated users cannot self-switch roles or probe codes
+  await assertFails(
+    dispDb.doc("users/new_disp_uid").update({
+      role: "ADMIN",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(mgrDb.doc(`role_activation_codes/${dispCodeHash}`).get());
+
+  // 6. Existing Mother user CANNOT pair as an Artisan Child Device (prevents manual role switch)
+  await assertSucceeds(
+    adminDb.doc("link_codes/CCART1234").set({
+      code: "CCART1234",
+      motherUid: ADMIN_UID,
+      artisanId: "art_email_lock",
+      artisanName: "Zainab",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    dispDb.doc("artisan_sessions/new_disp_uid").set({
+      childUid: "new_disp_uid",
+      motherUid: ADMIN_UID,
+      artisanId: "art_email_lock",
+      artisanName: "Zainab",
+      linkCode: "CCART1234",
+      childEmail: "dispatch1@gmail.com",
+      active: true,
+      createdAt: new Date(Date.now() - 200),
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Any authenticated Gmail with valid CC link code verifies directly as that Artisan via atomic claim
+  const zainabDb = testEnv
+    .authenticatedContext("zainab_uid", {
+      email: "zainab.phone@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const zainabBatch = zainabDb.batch();
+  zainabBatch.update(zainabDb.doc("link_codes/CCART1234"), {
+    claimedByUid: "zainab_uid",
+    updatedAt: new Date(Date.now() - 200),
+  });
+  zainabBatch.set(zainabDb.doc("artisan_sessions/zainab_uid"), {
+    childUid: "zainab_uid",
+    motherUid: ADMIN_UID,
+    artisanId: "art_email_lock",
+    artisanName: "Zainab",
+    linkCode: "CCART1234",
+    childEmail: "zainab.phone@gmail.com",
+    active: true,
+    createdAt: new Date(Date.now() - 200),
+    updatedAt: new Date(Date.now() - 200),
+  });
+  await assertSucceeds(zainabBatch.commit());
+
+  // Second unrelated Gmail CANNOT claim an Artisan code already linked to another account
+  const otherArtisanDb = testEnv
+    .authenticatedContext("other_artisan_uid", {
+      email: "other@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const hijackBatch = otherArtisanDb.batch();
+  hijackBatch.update(otherArtisanDb.doc("link_codes/CCART1234"), {
+    claimedByUid: "other_artisan_uid",
+    updatedAt: new Date(Date.now() - 100),
+  });
+  hijackBatch.set(otherArtisanDb.doc("artisan_sessions/other_artisan_uid"), {
+    childUid: "other_artisan_uid",
+    motherUid: ADMIN_UID,
+    artisanId: "art_email_lock",
+    artisanName: "Zainab",
+    linkCode: "CCART1234",
+    childEmail: "other@gmail.com",
+    active: true,
+    createdAt: new Date(Date.now() - 100),
+    updatedAt: new Date(Date.now() - 100),
+  });
+  await assertFails(hijackBatch.commit());
+
+  // 7. Backend rate-limit lockout blocks code lookup and cannot be self-cleared without valid activation
+  const freshDispCodeHash = sha256Hex("ACNEW6666FFFF");
+  await assertSucceeds(
+    adminDb.doc(`role_activation_codes/${freshDispCodeHash}`).set({
+      codeHash: freshDispCodeHash,
+      codePreview: "AC-••••-••••-FFFF",
+      role: "DISPATCHER",
+      status: "ACTIVE",
+      assignedEmail: "",
+      issuedByUid: ADMIN_UID,
+      issuedByName: "Studio Admin",
+      usedByUid: "",
+      usedByEmail: "",
+      usedAtMillis: 0,
+      expiresAtMillis: 0,
+      note: "Lockout test",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    wrongUserDb.doc("activation_attempts/wrong_uid").set({
+      userId: "wrong_uid",
+      failedAttempts: 5,
+      lockoutTier: 1,
+      lockedUntilMillis: Date.now() + 60_000,
+      createdAt: new Date(Date.now() - 200),
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  // Attacker cannot self-reset lockout to 0
+  await assertFails(
+    wrongUserDb.doc("activation_attempts/wrong_uid").update({
+      failedAttempts: 0,
+      lockoutTier: 0,
+      lockedUntilMillis: 0,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  // While locked out, attacker cannot get role_activation_codes or link_codes
+  await assertFails(wrongUserDb.doc(`role_activation_codes/${freshDispCodeHash}`).get());
+  await assertFails(wrongUserDb.doc("link_codes/CCART1234").get());
+
+  // 8. Admin can delete ONLY unused (ACTIVE / REVOKED / EXPIRED) codes; USED codes and non-Admin deletes fail
+  await assertFails(mgrDb.doc(`role_activation_codes/${freshDispCodeHash}`).delete());
+  await assertFails(adminDb.doc(`role_activation_codes/${mgrCodeHash}`).delete());
+  await assertFails(adminDb.doc(`role_activation_codes/${adminCodeHash}`).delete());
+  await assertSucceeds(adminDb.doc(`role_activation_codes/${revokedCodeHash}`).delete());
+  await assertSucceeds(adminDb.doc(`role_activation_codes/${expiredCodeHash}`).delete());
+  await assertSucceeds(adminDb.doc(`role_activation_codes/${freshDispCodeHash}`).delete());
+});
+
 
 
 

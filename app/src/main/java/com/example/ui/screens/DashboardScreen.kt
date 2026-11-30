@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -83,6 +84,7 @@ import com.example.model.UserRole
 import com.example.model.formatDate
 import com.example.model.formatInr
 import com.example.ui.components.AppFormDialog
+import com.example.ui.components.CompactFormTextField
 import com.example.ui.components.bringIntoViewOnIme
 import com.example.ui.components.formatRecordedByLabel
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -97,7 +99,8 @@ enum class AppTab(val label: String) {
     ORDERS("Orders"),
     DISPATCH("Dispatch"),
     REPORTS("Reports"),
-    SETTINGS("Settings")
+    SETTINGS("Settings"),
+    ACTIVATION_CODES("Activation Codes")
 }
 
 @Composable
@@ -486,98 +489,65 @@ fun DashboardScreen(
             }
 
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickActionTile(
-                        label = "Toy Master",
-                        icon = Icons.Default.Inventory2,
-                        tint = MaterialTheme.colorScheme.primary,
-                        onClick = { onNavigateTab(AppTab.TOYS) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_toys")
+                val primaryColor = MaterialTheme.colorScheme.primary
+                val secondaryColor = MaterialTheme.colorScheme.secondary
+                val quickActions = buildList {
+                    if (effectiveRole.canManageMasterData()) {
+                        add(DashboardQuickAction("Toy Master", Icons.Default.Inventory2, primaryColor, AppTab.TOYS, "quick_toys"))
+                        add(DashboardQuickAction("Artisans", Icons.Default.Groups, secondaryColor, AppTab.ARTISANS, "quick_artisans"))
+                    }
+                    if (effectiveRole.canManageOrders()) {
+                        add(DashboardQuickAction("Orders & Assign", Icons.Default.AddShoppingCart, WarningAmber, AppTab.ORDERS, "quick_orders"))
+                    }
+                    add(DashboardQuickAction("Dispatch", Icons.Default.LocalShipping, SuccessGreen, AppTab.DISPATCH, "quick_dispatch"))
+                    if (effectiveRole.canManageMasterData()) {
+                        add(DashboardQuickAction("Material Calc", Icons.Default.Calculate, secondaryColor, AppTab.MATERIAL_CALC, "quick_material_calc"))
+                    }
+                    add(DashboardQuickAction("Reports & Export", Icons.Default.Assessment, primaryColor, AppTab.REPORTS, "quick_reports"))
+                    add(
+                        DashboardQuickAction(
+                            label = if (effectiveRole.isFullAdmin()) "Settings & Admin" else "Settings",
+                            icon = Icons.Default.Settings,
+                            tint = primaryColor,
+                            tab = AppTab.SETTINGS,
+                            tag = "quick_settings"
+                        )
                     )
-                    QuickActionTile(
-                        label = "Artisans",
-                        icon = Icons.Default.Groups,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = { onNavigateTab(AppTab.ARTISANS) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_artisans")
-                    )
+                    if (effectiveRole.isFullAdmin()) {
+                        add(
+                            DashboardQuickAction(
+                                label = "Activation Codes",
+                                icon = Icons.Default.VpnKey,
+                                tint = secondaryColor,
+                                tab = AppTab.ACTIVATION_CODES,
+                                tag = "quick_activation_codes"
+                            )
+                        )
+                    }
                 }
-            }
 
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickActionTile(
-                        label = "Orders & Assign",
-                        icon = Icons.Default.AddShoppingCart,
-                        tint = WarningAmber,
-                        onClick = { onNavigateTab(AppTab.ORDERS) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_orders")
-                    )
-                    QuickActionTile(
-                        label = "Dispatch",
-                        icon = Icons.Default.LocalShipping,
-                        tint = SuccessGreen,
-                        onClick = { onNavigateTab(AppTab.DISPATCH) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_dispatch")
-                    )
-                }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickActionTile(
-                        label = "Material Calc",
-                        icon = Icons.Default.Calculate,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        onClick = { onNavigateTab(AppTab.MATERIAL_CALC) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_material_calc")
-                    )
-                    QuickActionTile(
-                        label = "Reports & Export",
-                        icon = Icons.Default.Assessment,
-                        tint = MaterialTheme.colorScheme.primary,
-                        onClick = { onNavigateTab(AppTab.REPORTS) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_reports")
-                    )
-                }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickActionTile(
-                        label = "Settings & Admin",
-                        icon = Icons.Default.Settings,
-                        tint = MaterialTheme.colorScheme.primary,
-                        onClick = { onNavigateTab(AppTab.SETTINGS) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_settings")
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    quickActions.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { action ->
+                                QuickActionTile(
+                                    label = action.label,
+                                    icon = action.icon,
+                                    tint = action.tint,
+                                    onClick = { onNavigateTab(action.tab) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag(action.tag)
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
             }
 
@@ -710,6 +680,7 @@ fun DashboardScreen(
         AppFormDialog(
             onDismissRequest = { rejectingCollection = null },
             title = "Reject Submitted Payment",
+            compact = true,
             confirmButton = {
                 Button(
                     enabled = !isSubmitting,
@@ -730,18 +701,16 @@ fun DashboardScreen(
                 text = "Reject ${formatInr(entry.amount)} from ${entry.artisanName} (${entry.orderCode})?",
                 style = MaterialTheme.typography.bodySmall
             )
-            OutlinedTextField(
+            CompactFormTextField(
                 value = note,
                 onValueChange = { note = it.take(300) },
-                label = { Text("Reason / Note for Artisan") },
-                placeholder = { Text("e.g. Transaction ID not matched") },
+                label = "Reason / Note for Artisan",
+                placeholder = "e.g. Transaction ID not matched",
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Done
                 ),
-                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                maxLines = 2,
-                modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() })
             )
         }
     }
@@ -844,3 +813,12 @@ private fun QuickActionTile(
         }
     }
 }
+
+private data class DashboardQuickAction(
+    val label: String,
+    val icon: ImageVector,
+    val tint: Color,
+    val tab: AppTab,
+    val tag: String
+)
+

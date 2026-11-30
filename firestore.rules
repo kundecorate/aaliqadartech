@@ -14,8 +14,17 @@ service cloud.firestore {
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
+    function isValidSha256Id(id) {
+      return id is string && id.size() == 64 && id.matches('^[a-f0-9]{64}$');
+    }
     function isNum(val) { return val is int || val is float; }
     function isValidTimestamp(ts) { return ts is timestamp && ts <= request.time; }
+
+    function isActivationLockedOut() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/activation_attempts/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/activation_attempts/$(request.auth.uid)).data.lockedUntilMillis > request.time.toMillis();
+    }
 
     function isBootstrappedAdmin() {
       return isSignedIn() &&
@@ -97,8 +106,48 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
         data.role in ['ADMIN', 'ORDER_MANAGER', 'DISPATCHER'] &&
+        (!('activationCodeHash' in data) || isValidSha256Id(data.activationCodeHash)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoleActivationCode(data) {
+      return isValidSha256Id(data.codeHash) &&
+        data.codePreview is string && data.codePreview.size() >= 6 && data.codePreview.size() <= 40 &&
+        data.role in ['ADMIN', 'ORDER_MANAGER', 'DISPATCHER'] &&
+        data.status in ['ACTIVE', 'USED', 'REVOKED'] &&
+        data.assignedEmail is string && data.assignedEmail.size() <= 150 &&
+        data.issuedByUid is string && data.issuedByUid.size() >= 1 && data.issuedByUid.size() <= 128 &&
+        data.issuedByName is string && data.issuedByName.size() >= 1 && data.issuedByName.size() <= 100 &&
+        data.usedByUid is string && data.usedByUid.size() <= 128 &&
+        data.usedByEmail is string && data.usedByEmail.size() <= 150 &&
+        data.usedAtMillis is int && data.usedAtMillis >= 0 &&
+        data.expiresAtMillis is int && data.expiresAtMillis >= 0 &&
+        data.note is string && data.note.size() <= 300 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidActivationAttempt(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.failedAttempts is int && data.failedAttempts >= 0 && data.failedAttempts <= 100 &&
+        data.lockoutTier is int && data.lockoutTier >= 0 && data.lockoutTier <= 20 &&
+        data.lockedUntilMillis is int && data.lockedUntilMillis >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCodeForUserCreation(codeHash, incomingData) {
+      let codePath = /databases/$(database)/documents/role_activation_codes/$(codeHash);
+      let codeBefore = get(codePath).data;
+      let codeAfter = getAfter(codePath).data;
+      return exists(codePath) &&
+        codeBefore.status == 'ACTIVE' &&
+        codeBefore.role == incomingData.role &&
+        (codeBefore.expiresAtMillis == 0 || codeBefore.expiresAtMillis > request.time.toMillis()) &&
+        existsAfter(codePath) &&
+        codeAfter.status == 'USED' &&
+        codeAfter.usedByUid == request.auth.uid;
     }
 
     function isValidCategory(data) {
@@ -149,6 +198,7 @@ service cloud.firestore {
         data.mobileNo is string && data.mobileNo.matches('^[0-9]{10}$') &&
         data.itsNo is string && data.itsNo.size() >= 1 && data.itsNo.size() <= 40 &&
         data.panNo is string && data.panNo.matches('^[A-Z]{5}[0-9]{4}[A-Z]$') &&
+        (!('aadharNumber' in data) || (data.aadharNumber is string && data.aadharNumber.matches('^[0-9]{12}$'))) &&
         data.accountHolderName is string && data.accountHolderName.size() >= 1 && data.accountHolderName.size() <= 100 &&
         data.bankName is string && data.bankName.size() >= 1 && data.bankName.size() <= 100 &&
         data.accountNo is string && data.accountNo.size() >= 6 && data.accountNo.size() <= 24 &&
@@ -249,6 +299,8 @@ service cloud.firestore {
         data.motherUid is string && data.motherUid.size() >= 1 && data.motherUid.size() <= 128 &&
         data.artisanId is string && data.artisanId.size() >= 1 && data.artisanId.size() <= 128 &&
         data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 100 &&
+        (!('artisanEmail' in data) || (data.artisanEmail is string && data.artisanEmail.size() <= 150)) &&
+        (!('claimedByUid' in data) || (data.claimedByUid is string && data.claimedByUid.size() <= 128)) &&
         data.active is bool &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -374,20 +426,138 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
-    // --- Mother-Child Pairing Link Codes ---
+    // --- Role Activation Codes (SHA-256 Hash IDs; Admin-issued; atomic single-use claim) ---
+    match /role_activation_codes/{codeHash} {
+      allow get: if isSignedIn() && isValidSha256Id(codeHash) &&
+        (isAdmin() || (!hasProfile() && !isActiveChildDevice() && !isActivationLockedOut()));
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() && isValidSha256Id(codeHash) &&
+        incoming().codeHash == codeHash &&
+        incoming().status == 'ACTIVE' &&
+        incoming().assignedEmail == '' &&
+        incoming().issuedByUid == request.auth.uid &&
+        incoming().usedByUid == '' &&
+        incoming().usedByEmail == '' &&
+        incoming().usedAtMillis == 0 &&
+        incoming().keys().hasAll(['codeHash', 'codePreview', 'role', 'status', 'assignedEmail', 'issuedByUid', 'issuedByName', 'usedByUid', 'usedByEmail', 'usedAtMillis', 'expiresAtMillis', 'note', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['codeHash', 'codePreview', 'role', 'status', 'assignedEmail', 'issuedByUid', 'issuedByName', 'usedByUid', 'usedByEmail', 'usedAtMillis', 'expiresAtMillis', 'note', 'createdAt', 'updatedAt']) &&
+        isValidRoleActivationCode(incoming());
+
+      allow update: if isSignedIn() && isValidSha256Id(codeHash) &&
+        isValidRoleActivationCode(incoming()) &&
+        incoming().codeHash == existing().codeHash &&
+        incoming().codePreview == existing().codePreview &&
+        incoming().role == existing().role &&
+        incoming().issuedByUid == existing().issuedByUid &&
+        incoming().issuedByName == existing().issuedByName &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            isAdmin() &&
+            incoming().usedByUid == existing().usedByUid &&
+            incoming().usedByEmail == existing().usedByEmail &&
+            incoming().usedAtMillis == existing().usedAtMillis &&
+            (
+              (existing().status == 'ACTIVE' && incoming().status in ['ACTIVE', 'REVOKED'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expiresAtMillis', 'note', 'updatedAt'])) ||
+              (existing().status != 'ACTIVE' && incoming().status == existing().status &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['note', 'updatedAt']))
+            )
+          ) ||
+          (
+            !hasProfile() &&
+            !isActiveChildDevice() &&
+            !isActivationLockedOut() &&
+            existing().status == 'ACTIVE' &&
+            (existing().expiresAtMillis == 0 || existing().expiresAtMillis > request.time.toMillis()) &&
+            incoming().status == 'USED' &&
+            incoming().usedByUid == request.auth.uid &&
+            incoming().usedAtMillis > 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'usedByUid', 'usedByEmail', 'usedAtMillis', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == existing().role &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.activationCodeHash == codeHash
+          )
+        );
+
+      allow delete: if isAdmin() && isValidSha256Id(codeHash) && existing().status != 'USED';
+    }
+
+    // --- Backend Activation Rate-Limit State ---
+    match /activation_attempts/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(uid) &&
+        incoming().userId == uid &&
+        incoming().keys().hasAll(['userId', 'failedAttempts', 'lockoutTier', 'lockedUntilMillis', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'failedAttempts', 'lockoutTier', 'lockedUntilMillis', 'createdAt', 'updatedAt']) &&
+        isValidActivationAttempt(incoming()) &&
+        (isAdmin() || (isOwner(uid) && incoming().failedAttempts >= 1));
+
+      allow update: if isValidId(uid) &&
+        isValidActivationAttempt(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            isOwner(uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['failedAttempts', 'lockoutTier', 'lockedUntilMillis', 'updatedAt']) &&
+            (
+              (incoming().failedAttempts > existing().failedAttempts &&
+                incoming().lockoutTier >= existing().lockoutTier &&
+                incoming().lockedUntilMillis >= existing().lockedUntilMillis) ||
+              (incoming().failedAttempts == 0 &&
+                incoming().lockoutTier == 0 &&
+                incoming().lockedUntilMillis == 0 &&
+                (existsAfter(/databases/$(database)/documents/users/$(uid)) ||
+                 existsAfter(/databases/$(database)/documents/artisan_sessions/$(uid))))
+            )
+          )
+        );
+
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // --- Mother-Child Pairing Link Codes (Existing Artisan table — preserved) ---
     match /link_codes/{code} {
-      allow get: if isSignedIn() && isValidId(code);
+      allow get: if isSignedIn() && isValidId(code) && !isActivationLockedOut();
       allow list: if false;
-      allow create, update: if isSignedIn() && isValidId(code) &&
+      allow create: if isSignedIn() && isValidId(code) &&
         (isOwner(incoming().motherUid) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(incoming().motherUid))) &&
         isValidLinkCode(incoming()) &&
         incoming().code == code &&
+        (!('claimedByUid' in incoming()) || incoming().claimedByUid == '') &&
         incoming().keys().hasAll(['code', 'motherUid', 'artisanId', 'artisanName', 'active', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['code', 'motherUid', 'artisanId', 'artisanName', 'active', 'createdAt', 'updatedAt']);
+        incoming().keys().hasOnly(['code', 'motherUid', 'artisanId', 'artisanName', 'artisanEmail', 'claimedByUid', 'active', 'createdAt', 'updatedAt']);
+      allow update: if isSignedIn() && isValidId(code) &&
+        isValidLinkCode(incoming()) &&
+        incoming().code == code &&
+        (
+          (
+            (isOwner(incoming().motherUid) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(incoming().motherUid))) &&
+            incoming().keys().hasAll(['code', 'motherUid', 'artisanId', 'artisanName', 'active', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['code', 'motherUid', 'artisanId', 'artisanName', 'artisanEmail', 'claimedByUid', 'active', 'createdAt', 'updatedAt'])
+          ) ||
+          (
+            !hasProfile() &&
+            !isActiveChildDevice() &&
+            !isActivationLockedOut() &&
+            existing().active == true &&
+            (!('claimedByUid' in existing()) || existing().claimedByUid == '' || existing().claimedByUid == request.auth.uid) &&
+            incoming().claimedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['claimedByUid', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/artisan_sessions/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/artisan_sessions/$(request.auth.uid)).data.linkCode == code &&
+            getAfter(/databases/$(database)/documents/artisan_sessions/$(request.auth.uid)).data.active == true
+          )
+        );
       allow delete: if isSignedIn() && (isOwner(existing().motherUid) || isAdmin());
     }
 
-    // --- Linked Artisan Child Device Sessions ---
+    // --- Linked Artisan Child Device Sessions (Preserved; blocks Mother users from self-switching) ---
     match /artisan_sessions/{childUid} {
       allow get: if isValidId(childUid) &&
         (isOwner(childUid) || isAdmin() ||
@@ -396,6 +566,8 @@ service cloud.firestore {
         (isAdmin() || isOwner(resource.data.motherUid) || (isMotherTeamMember() && isActiveWorkspace(resource.data.motherUid)));
       allow create: if isValidId(childUid) &&
         isOwner(childUid) &&
+        !hasProfile() &&
+        !isActivationLockedOut() &&
         isValidArtisanSession(incoming()) &&
         incoming().childUid == childUid &&
         incoming().active == true &&
@@ -404,17 +576,25 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/link_codes/$(incoming().linkCode)) &&
         get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.active == true &&
         get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.motherUid == incoming().motherUid &&
-        get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.artisanId == incoming().artisanId;
+        get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.artisanId == incoming().artisanId &&
+        (!('claimedByUid' in get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data) ||
+          get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.claimedByUid == '' ||
+          get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.claimedByUid == request.auth.uid);
       allow update: if isValidId(childUid) &&
         isValidArtisanSession(incoming()) &&
         (
           (isOwner(childUid) &&
+            !hasProfile() &&
+            !isActivationLockedOut() &&
             incoming().childUid == childUid &&
             incoming().active == true &&
             exists(/databases/$(database)/documents/link_codes/$(incoming().linkCode)) &&
             get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.active == true &&
             get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.motherUid == incoming().motherUid &&
-            get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.artisanId == incoming().artisanId) ||
+            get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.artisanId == incoming().artisanId &&
+            (!('claimedByUid' in get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data) ||
+              get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.claimedByUid == '' ||
+              get(/databases/$(database)/documents/link_codes/$(incoming().linkCode)).data.claimedByUid == request.auth.uid)) ||
           ((isOwner(existing().motherUid) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(existing().motherUid))) &&
             incoming().childUid == existing().childUid &&
             incoming().motherUid == existing().motherUid &&
@@ -426,7 +606,7 @@ service cloud.firestore {
         (isOwner(childUid) || isAdmin() || (existing() != null && isOwner(existing().motherUid)));
     }
 
-    // --- User Profiles ---
+    // --- User Profiles (Strict Activation-Code Onboarding) ---
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -435,9 +615,18 @@ service cloud.firestore {
         isOwner(userId) &&
         incoming().userId == userId &&
         incoming().keys().hasAll(['userId', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'role', 'activationCodeHash', 'createdAt', 'updatedAt']) &&
         isValidUserProfile(incoming()) &&
-        (incoming().role == 'ORDER_MANAGER' || (incoming().role == 'ADMIN' && isBootstrappedAdmin()));
+        (
+          (!('activationCodeHash' in incoming()) && incoming().role == 'ADMIN' && isBootstrappedAdmin()) ||
+          (
+            'activationCodeHash' in incoming() &&
+            !isActivationLockedOut() &&
+            !isActiveChildDevice() &&
+            isValidSha256Id(incoming().activationCodeHash) &&
+            isValidCodeForUserCreation(incoming().activationCodeHash, incoming())
+          )
+        );
 
       allow update: if isValidId(userId) &&
         isValidUserProfile(incoming()) &&
@@ -519,14 +708,14 @@ service cloud.firestore {
           (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
           incoming().userId == userId &&
           incoming().keys().hasAll(['userId', 'artisanName', 'mobileNo', 'itsNo', 'panNo', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'photoUri', 'artisanName', 'mobileNo', 'itsNo', 'panNo', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'photoUri', 'artisanName', 'mobileNo', 'itsNo', 'panNo', 'aadharNumber', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
           isValidArtisan(incoming());
         allow update: if isValidId(userId) && isValidId(artisanId) &&
           isValidArtisan(incoming()) &&
           (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['photoUri', 'artisanName', 'mobileNo', 'itsNo', 'panNo', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['photoUri', 'artisanName', 'mobileNo', 'itsNo', 'panNo', 'aadharNumber', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(artisanId) && (isOwner(userId) || isAdmin());
       }
 

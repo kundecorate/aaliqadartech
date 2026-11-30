@@ -11,6 +11,7 @@ object Validators {
     private val TOY_CODE_REGEX = Regex("^[A-Z0-9]+$")
     private val MOBILE_REGEX = Regex("^[0-9]{10}$")
     private val PAN_REGEX = Regex("^[A-Z]{5}[0-9]{4}[A-Z]$")
+    private val AADHAR_REGEX = Regex("^[0-9]{12}$")
     private val IFSC_REGEX = Regex("^[A-Z]{4}0[A-Z0-9]{6}$")
     private val ACCOUNT_NO_REGEX = Regex("^[0-9]{6,24}$")
 
@@ -70,6 +71,15 @@ object Validators {
         return when {
             trimmed.isEmpty() -> "PAN No. is required"
             !PAN_REGEX.matches(trimmed) -> "Invalid PAN format (expected AAAAA9999A)"
+            else -> null
+        }
+    }
+
+    fun validateAadharNo(aadhar: String): String? {
+        val trimmed = aadhar.trim()
+        return when {
+            trimmed.isEmpty() -> "Aadhar Number is required"
+            !AADHAR_REGEX.matches(trimmed) -> "Aadhar Number must be exactly 12 digits"
             else -> null
         }
     }

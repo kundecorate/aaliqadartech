@@ -85,6 +85,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.model.Artisan
 import com.example.model.ArtisanAssignment
@@ -103,6 +104,7 @@ import com.example.model.formatDate
 import com.example.model.formatInr
 import com.example.model.startOfDayMillis
 import com.example.ui.components.AppFormDialog
+import com.example.ui.components.CompactFormTextField
 import com.example.ui.components.CompactSearchField
 import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.DatePickerField
@@ -135,7 +137,7 @@ fun ArtisansScreen(
     isSubmitting: Boolean,
     onSaveArtisan: (
         editingId: String?, photoUri: String?, artisanName: String, mobileNo: String,
-        itsNo: String, panNo: String, accountHolderName: String, bankName: String,
+        itsNo: String, panNo: String, aadharNumber: String, accountHolderName: String, bankName: String,
         accountNo: String, branch: String, ifscCode: String,
         backupContactName: String, backupContactNumber: String, artisanEmail: String,
         active: Boolean,
@@ -192,7 +194,8 @@ fun ArtisansScreen(
             searchQuery.isBlank() ||
                 it.artisanName.contains(searchQuery, ignoreCase = true) ||
                 it.mobileNo.contains(searchQuery) ||
-                it.itsNo.contains(searchQuery, ignoreCase = true)
+                it.itsNo.contains(searchQuery, ignoreCase = true) ||
+                it.aadharNumber.contains(searchQuery)
         }
     }
     val activeArtisans = remember(filtered) { filtered.filter { it.active } }
@@ -241,7 +244,7 @@ fun ArtisansScreen(
                 CompactSearchField(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
-                    placeholder = "Search artisan by name, mobile, or ITS No.",
+                    placeholder = "Search artisan by name, mobile, ITS, or Aadhar",
                     modifier = Modifier.testTag("artisan_search_input")
                 )
 
@@ -438,9 +441,9 @@ fun ArtisansScreen(
         ArtisanFormDialog(
             editingArtisan = editingArtisan,
             isSubmitting = isSubmitting,
-            onSave = { photo, name, mobile, its, pan, holder, bank, accNo, branch, ifsc, bName, bNum, email, active ->
+            onSave = { photo, name, mobile, its, pan, aadhar, holder, bank, accNo, branch, ifsc, bName, bNum, email, active ->
                 onSaveArtisan(
-                    editingArtisan?.id, photo, name, mobile, its, pan,
+                    editingArtisan?.id, photo, name, mobile, its, pan, aadhar,
                     holder, bank, accNo, branch, ifsc, bName, bNum, email, active
                 ) { showDialog = false }
             },
@@ -681,6 +684,7 @@ private fun RejectCollectionDialog(
     AppFormDialog(
         onDismissRequest = onDismiss,
         title = "Reject Submitted Payment",
+        compact = true,
         confirmButton = {
             Button(
                 enabled = !isSubmitting,
@@ -696,18 +700,16 @@ private fun RejectCollectionDialog(
             style = MaterialTheme.typography.bodySmall
         )
         val focusManager = LocalFocusManager.current
-        OutlinedTextField(
+        CompactFormTextField(
             value = note,
             onValueChange = { note = it.take(300) },
-            label = { Text("Reason / Note for Artisan") },
-            placeholder = { Text("e.g. Transaction ID not matched") },
+            label = "Reason / Note for Artisan",
+            placeholder = "e.g. Transaction ID not matched",
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Sentences,
                 imeAction = ImeAction.Done
             ),
-            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-            maxLines = 2,
-            modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() })
         )
     }
 }
@@ -843,107 +845,151 @@ private fun ArtisanCard(
         )
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (!artisan.photoUri.isNullOrBlank()) {
-                    AsyncImage(
-                        model = artisan.photoUri,
-                        contentDescription = artisan.artisanName,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape),
-                        contentScale = ContentScale.Crop
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (artisan.active) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            ),
-                        contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = statusColor.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
+                        modifier = Modifier.testTag("artisan_status_badge_${artisan.id}")
                     ) {
                         Text(
-                            text = artisan.artisanName.take(2).uppercase(),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (artisan.active) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            fontWeight = FontWeight.Bold
+                            text = if (artisan.active) "Active" else "Inactive",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = statusColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
+                    if (canEdit || canDelete) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (canEdit) {
+                                IconButton(
+                                    onClick = onEdit,
+                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Edit ${artisan.artisanName}")
+                                }
+                            }
+                            if (canDelete) {
+                                IconButton(
+                                    onClick = onDelete,
+                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Delete ${artisan.artisanName}",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(modifier = Modifier.padding(start = 16.dp)) {
+                        if (!artisan.photoUri.isNullOrBlank()) {
+                            AsyncImage(
+                                model = artisan.photoUri,
+                                contentDescription = artisan.artisanName,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (artisan.active) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = artisan.artisanName.take(2).uppercase(),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (artisan.active) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
                             text = artisan.artisanName,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f, fill = false),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 20.sp,
+                                lineHeight = 25.sp
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            softWrap = true,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("artisan_name_text_${artisan.id}")
                         )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = statusColor.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            Icon(
+                                Icons.Default.Phone,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
                             Text(
-                                text = if (artisan.active) "Active" else "Inactive",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = statusColor,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                artisan.mobileNo,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = JetBrainsMonoFontFamily
                             )
                         }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text(artisan.mobileNo, style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFontFamily)
-                    }
-                    Text(
-                        text = "ITS: ${artisan.itsNo}  •  PAN: ${artisan.panNo}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    formatRecordedByLabel(
-                        artisan.recordedByName, artisan.recordedByRole, artisan.recordedByUid, artisan.userId, usersById
-                    )?.let { recordedBy ->
                         Text(
-                            text = recordedBy,
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "ITS: ${artisan.itsNo}  •  PAN: ${artisan.panNo}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = JetBrainsMonoFontFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                }
-                if (canEdit) {
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit ${artisan.artisanName}")
-                    }
-                }
-                if (canDelete) {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = "Delete ${artisan.artisanName}",
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                        if (artisan.aadharNumber.isNotBlank()) {
+                            Text(
+                                text = "Aadhar: ${artisan.aadharNumber}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("artisan_aadhar_text_${artisan.id}")
+                            )
+                        }
+                        formatRecordedByLabel(
+                            artisan.recordedByName, artisan.recordedByRole, artisan.recordedByUid, artisan.userId, usersById
+                        )?.let { recordedBy ->
+                            Text(
+                                text = recordedBy,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -1428,6 +1474,7 @@ private fun CollectAmountDialog(
     AppFormDialog(
         onDismissRequest = onDismiss,
         title = "Collect Amount",
+        compact = true,
         confirmButton = {
             Button(
                 enabled = !isSubmitting,
@@ -1451,7 +1498,7 @@ private fun CollectAmountDialog(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "${artisan.artisanName} • ${status.assignment.orderCode}",
                             style = MaterialTheme.typography.titleSmall
@@ -1475,13 +1522,12 @@ private fun CollectAmountDialog(
                     }
                 }
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
-                    label = { Text("Amount (₹) *") },
-                    placeholder = { Text("e.g. 500.00") },
-                    isError = amountErr != null,
-                    supportingText = amountErr?.let { { Text(it) } },
+                    label = "Amount (₹) *",
+                    placeholder = "e.g. 500.00",
+                    errorText = amountErr,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Next
@@ -1489,17 +1535,22 @@ private fun CollectAmountDialog(
                     keyboardActions = KeyboardActions(
                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("collect_amount_input")
+                    inputModifier = Modifier.testTag("collect_amount_input")
                 )
 
                 DatePickerField(
                     label = "Collection Date *",
                     selectedMillis = dateMillis,
-                    onDateSelected = { dateMillis = startOfDayMillis(it) }
+                    onDateSelected = { dateMillis = startOfDayMillis(it) },
+                    compact = true
                 )
 
-                Text("Payment Mode *", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = "Payment Mode *",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1514,18 +1565,17 @@ private fun CollectAmountDialog(
                     }
                 }
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = remarks,
                     onValueChange = { remarks = it.take(300) },
-                    label = { Text("Remarks (Optional)") },
-                    placeholder = { Text("e.g., Yarn advance recovered") },
+                    label = "Remarks (Optional)",
+                    placeholder = "e.g., Yarn advance recovered",
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Done
                     ),
                     keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("collect_remarks_input")
+                    inputModifier = Modifier.testTag("collect_remarks_input")
                 )
 
                 Surface(
@@ -1538,7 +1588,7 @@ private fun CollectAmountDialog(
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = JetBrainsMonoFontFamily,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(10.dp)
+                        modifier = Modifier.padding(8.dp)
                     )
                 }
     }
@@ -1550,7 +1600,7 @@ private fun ArtisanFormDialog(
     isSubmitting: Boolean,
     onSave: (
         photoUri: String?, artisanName: String, mobileNo: String, itsNo: String,
-        panNo: String, accountHolderName: String, bankName: String, accountNo: String,
+        panNo: String, aadharNumber: String, accountHolderName: String, bankName: String, accountNo: String,
         branch: String, ifscCode: String, backupContactName: String, backupContactNumber: String,
         artisanEmail: String, active: Boolean
     ) -> Unit,
@@ -1561,6 +1611,7 @@ private fun ArtisanFormDialog(
     var mobileNo by remember { mutableStateOf(editingArtisan?.mobileNo ?: "") }
     var itsNo by remember { mutableStateOf(editingArtisan?.itsNo ?: "") }
     var panNo by remember { mutableStateOf(editingArtisan?.panNo ?: "") }
+    var aadharNumber by remember { mutableStateOf(editingArtisan?.aadharNumber ?: "") }
     var accountHolderName by remember { mutableStateOf(editingArtisan?.accountHolderName ?: "") }
     var bankName by remember { mutableStateOf(editingArtisan?.bankName ?: "") }
     var accountNo by remember { mutableStateOf(editingArtisan?.accountNo ?: "") }
@@ -1576,6 +1627,7 @@ private fun ArtisanFormDialog(
     val mobileErr = if (showValidation || mobileNo.isNotEmpty()) Validators.validateMobileNo(mobileNo, "Mobile No.") else null
     val itsErr = if (showValidation) Validators.validateRequired(itsNo, "ITS No.") else null
     val panErr = if (showValidation || panNo.isNotEmpty()) Validators.validatePanNo(panNo) else null
+    val aadharErr = if (showValidation || aadharNumber.isNotEmpty()) Validators.validateAadharNo(aadharNumber) else null
     val holderErr = if (showValidation) Validators.validateRequired(accountHolderName, "Account Holder Name") else null
     val bankErr = if (showValidation) Validators.validateRequired(bankName, "Bank Name") else null
     val accErr = if (showValidation || accountNo.isNotEmpty()) Validators.validateAccountNo(accountNo) else null
@@ -1592,6 +1644,7 @@ private fun ArtisanFormDialog(
     AppFormDialog(
         onDismissRequest = onDismiss,
         title = if (editingArtisan == null) "Register Artisan" else "Edit Artisan",
+        compact = true,
         confirmButton = {
             Button(
                 enabled = !isSubmitting,
@@ -1602,6 +1655,7 @@ private fun ArtisanFormDialog(
                         Validators.validateMobileNo(mobileNo, "Mobile No."),
                         Validators.validateRequired(itsNo, "ITS No."),
                         Validators.validatePanNo(panNo),
+                        Validators.validateAadharNo(aadharNumber),
                         Validators.validateRequired(accountHolderName, "Account Holder Name"),
                         Validators.validateRequired(bankName, "Bank Name"),
                         Validators.validateAccountNo(accountNo),
@@ -1613,7 +1667,7 @@ private fun ArtisanFormDialog(
                     if (valid) {
                         onSave(
                             photoUri, artisanName.trim(), mobileNo.trim(), itsNo.trim(),
-                            panNo.trim().uppercase(), accountHolderName.trim(), bankName.trim(),
+                            panNo.trim().uppercase(), aadharNumber.trim(), accountHolderName.trim(), bankName.trim(),
                             accountNo.trim(), branch.trim(), ifscCode.trim().uppercase(),
                             backupName.trim(), backupNumber.trim(), artisanEmail.trim(), active
                         )
@@ -1629,209 +1683,191 @@ private fun ArtisanFormDialog(
                 MediaPickerField(
                     label = "Artisan Photo",
                     photoUri = photoUri,
-                    onPhotoSelected = { photoUri = it }
+                    onPhotoSelected = { photoUri = it },
+                    compact = true
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = artisanName,
                     onValueChange = { artisanName = it },
-                    label = { Text("Artisan Name *") },
-                    placeholder = { Text("e.g. Fatima Shaikh") },
-                    isError = nameErr != null,
-                    supportingText = nameErr?.let { { Text(it) } },
+                    label = "Artisan Name *",
+                    placeholder = "e.g. Fatima Shaikh",
+                    errorText = nameErr,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
                         imeAction = ImeAction.Next
                     ),
                     keyboardActions = nextAction,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("artisan_name_input")
+                    inputModifier = Modifier.testTag("artisan_name_input")
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = mobileNo,
                     onValueChange = { mobileNo = it.filter(Char::isDigit).take(10) },
-                    label = { Text("Mobile No. (10 digits) *") },
-                    placeholder = { Text("e.g. 9876543210") },
-                    isError = mobileErr != null,
-                    supportingText = mobileErr?.let { { Text(it) } },
+                    label = "Mobile No. (10 digits) *",
+                    placeholder = "e.g. 9876543210",
+                    errorText = mobileErr,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Phone,
                         imeAction = ImeAction.Next
                     ),
                     keyboardActions = nextAction,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("artisan_mobile_input")
+                    inputModifier = Modifier.testTag("artisan_mobile_input")
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = itsNo,
                     onValueChange = { itsNo = it },
-                    label = { Text("ITS No. *") },
-                    placeholder = { Text("e.g. 30456789") },
-                    isError = itsErr != null,
-                    supportingText = itsErr?.let { { Text(it) } },
+                    label = "ITS No. *",
+                    placeholder = "e.g. 30456789",
+                    errorText = itsErr,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Next
                     ),
                     keyboardActions = nextAction,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("artisan_its_input")
+                    inputModifier = Modifier.testTag("artisan_its_input")
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = panNo,
                     onValueChange = { panNo = it.uppercase().take(10) },
-                    label = { Text("PAN No. (AAAAA9999A) *") },
-                    placeholder = { Text("e.g. ABCDE1234F") },
-                    isError = panErr != null,
-                    supportingText = panErr?.let { { Text(it) } },
+                    label = "PAN No. (AAAAA9999A) *",
+                    placeholder = "e.g. ABCDE1234F",
+                    errorText = panErr,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Characters,
                         imeAction = ImeAction.Next
                     ),
                     keyboardActions = nextAction,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("artisan_pan_input")
+                    inputModifier = Modifier.testTag("artisan_pan_input")
                 )
 
-                Spacer(Modifier.size(4.dp))
-                FormSectionHeader(title = "Bank Details")
-
-                OutlinedTextField(
-                    value = accountHolderName,
-                    onValueChange = { accountHolderName = it },
-                    label = { Text("Account Holder Name *") },
-                    placeholder = { Text("e.g. Fatima A. Shaikh") },
-                    isError = holderErr != null,
-                    supportingText = holderErr?.let { { Text(it) } },
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Words,
-                        imeAction = ImeAction.Next
-                    ),
-                    keyboardActions = nextAction,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
-                )
-
-                OutlinedTextField(
-                    value = bankName,
-                    onValueChange = { bankName = it },
-                    label = { Text("Bank Name *") },
-                    placeholder = { Text("e.g. State Bank of India") },
-                    isError = bankErr != null,
-                    supportingText = bankErr?.let { { Text(it) } },
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Words,
-                        imeAction = ImeAction.Next
-                    ),
-                    keyboardActions = nextAction,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
-                )
-
-                OutlinedTextField(
-                    value = accountNo,
-                    onValueChange = { accountNo = it.filter(Char::isDigit).take(24) },
-                    label = { Text("Account No. *") },
-                    placeholder = { Text("e.g. 301245678901") },
-                    isError = accErr != null,
-                    supportingText = accErr?.let { { Text(it) } },
+                CompactFormTextField(
+                    value = aadharNumber,
+                    onValueChange = { aadharNumber = it.filter(Char::isDigit).take(12) },
+                    label = "Aadhar Number (12 digits) *",
+                    placeholder = "e.g. 123456789012",
+                    errorText = aadharErr,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Next
                     ),
                     keyboardActions = nextAction,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
+                    inputModifier = Modifier.testTag("artisan_aadhar_input")
                 )
 
-                OutlinedTextField(
-                    value = branch,
-                    onValueChange = { branch = it },
-                    label = { Text("Branch *") },
-                    placeholder = { Text("e.g. Pune Main") },
-                    isError = branchErr != null,
-                    supportingText = branchErr?.let { { Text(it) } },
+                FormSectionHeader(title = "Bank Details", compact = true)
+
+                CompactFormTextField(
+                    value = accountHolderName,
+                    onValueChange = { accountHolderName = it },
+                    label = "Account Holder Name *",
+                    placeholder = "e.g. Fatima A. Shaikh",
+                    errorText = holderErr,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
                         imeAction = ImeAction.Next
                     ),
-                    keyboardActions = nextAction,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
+                    keyboardActions = nextAction
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
+                    value = bankName,
+                    onValueChange = { bankName = it },
+                    label = "Bank Name *",
+                    placeholder = "e.g. State Bank of India",
+                    errorText = bankErr,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = nextAction
+                )
+
+                CompactFormTextField(
+                    value = accountNo,
+                    onValueChange = { accountNo = it.filter(Char::isDigit).take(24) },
+                    label = "Account No. *",
+                    placeholder = "e.g. 301245678901",
+                    errorText = accErr,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = nextAction
+                )
+
+                CompactFormTextField(
+                    value = branch,
+                    onValueChange = { branch = it },
+                    label = "Branch *",
+                    placeholder = "e.g. Pune Main",
+                    errorText = branchErr,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = nextAction
+                )
+
+                CompactFormTextField(
                     value = ifscCode,
                     onValueChange = { ifscCode = it.uppercase().take(11) },
-                    label = { Text("IFSC Code (e.g., SBIN0001234) *") },
-                    placeholder = { Text("e.g. SBIN0001234") },
-                    isError = ifscErr != null,
-                    supportingText = ifscErr?.let { { Text(it) } },
+                    label = "IFSC Code (e.g., SBIN0001234) *",
+                    placeholder = "e.g. SBIN0001234",
+                    errorText = ifscErr,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Characters,
                         imeAction = ImeAction.Next
                     ),
-                    keyboardActions = nextAction,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
+                    keyboardActions = nextAction
                 )
 
-                Spacer(Modifier.size(4.dp))
-                FormSectionHeader(title = "Backup Contact")
+                FormSectionHeader(title = "Backup Contact", compact = true)
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = backupName,
                     onValueChange = { backupName = it },
-                    label = { Text("Backup Contact Name *") },
-                    placeholder = { Text("e.g. Ali Shaikh") },
-                    isError = backupNameErr != null,
-                    supportingText = backupNameErr?.let { { Text(it) } },
+                    label = "Backup Contact Name *",
+                    placeholder = "e.g. Ali Shaikh",
+                    errorText = backupNameErr,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
                         imeAction = ImeAction.Next
                     ),
-                    keyboardActions = nextAction,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
+                    keyboardActions = nextAction
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = backupNumber,
                     onValueChange = { backupNumber = it.filter(Char::isDigit).take(10) },
-                    label = { Text("Backup Contact Number (10 digits) *") },
-                    placeholder = { Text("e.g. 9823012345") },
-                    isError = backupNumErr != null,
-                    supportingText = backupNumErr?.let { { Text(it) } },
+                    label = "Backup Contact Number (10 digits) *",
+                    placeholder = "e.g. 9823012345",
+                    errorText = backupNumErr,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Phone,
                         imeAction = ImeAction.Next
                     ),
-                    keyboardActions = nextAction,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
+                    keyboardActions = nextAction
                 )
 
-                OutlinedTextField(
+                CompactFormTextField(
                     value = artisanEmail,
                     onValueChange = { artisanEmail = it.take(150) },
-                    label = { Text("Artisan Google Email (Optional for Child App)") },
-                    placeholder = { Text("e.g. artisan@gmail.com") },
+                    label = "Artisan Google Email (Optional for Child App)",
+                    placeholder = "e.g. artisan@gmail.com",
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Email,
                         imeAction = ImeAction.Done
                     ),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewOnIme()
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() })
                 )
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(top = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {

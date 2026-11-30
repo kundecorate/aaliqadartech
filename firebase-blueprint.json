@@ -9,6 +9,7 @@
         "displayName": { "type": "string", "description": "Full display name." },
         "email": { "type": "string", "format": "email", "description": "Verified Google email address." },
         "role": { "type": "string", "enum": ["ADMIN", "ORDER_MANAGER", "DISPATCHER"], "description": "Foundation RBAC role." },
+        "activationCodeHash": { "type": "string", "description": "Optional SHA-256 hex hash of the single-use role activation code used to provision this account." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },
@@ -76,6 +77,7 @@
         "mobileNo": { "type": "string", "description": "10-digit mobile number." },
         "itsNo": { "type": "string", "description": "Foundation ITS identifier." },
         "panNo": { "type": "string", "description": "PAN number matching ^[A-Z]{5}[0-9]{4}[A-Z]$." },
+        "aadharNumber": { "type": "string", "description": "12-digit numeric Aadhar number matching ^[0-9]{12}$." },
         "accountHolderName": { "type": "string", "description": "Bank account holder name." },
         "bankName": { "type": "string", "description": "Bank name." },
         "accountNo": { "type": "string", "description": "Bank account number." },
@@ -175,6 +177,7 @@
         "motherUid": { "type": "string" },
         "artisanId": { "type": "string" },
         "artisanName": { "type": "string" },
+        "artisanEmail": { "type": "string", "description": "Optional expected Google email for tighter Artisan verification." },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -282,9 +285,53 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },
       "required": ["userId", "toyId", "toyName", "toyCode", "categoryName", "toyQuantity", "items", "totalCumulativeGrams", "calculatedAtMillis", "createdAt", "updatedAt"]
+    },
+    "RoleActivationCode": {
+      "title": "RoleActivationCode",
+      "description": "SHA-256 hashed single-use Admin-issued activation code for onboarding Admin, Order Manager, or Dispatcher accounts.",
+      "type": "object",
+      "properties": {
+        "codeHash": { "type": "string", "description": "Lowercase 64-char SHA-256 hex digest of the normalized activation code (also the document ID)." },
+        "codePreview": { "type": "string", "description": "Masked code preview such as AC-••••-••••-M4X2." },
+        "role": { "type": "string", "enum": ["ADMIN", "ORDER_MANAGER", "DISPATCHER"], "description": "Target Mother workspace role unlocked by this code." },
+        "status": { "type": "string", "enum": ["ACTIVE", "USED", "REVOKED"], "description": "Lifecycle status (EXPIRED computed dynamically from expiresAtMillis)." },
+        "assignedEmail": { "type": "string", "description": "Unused/empty string; codes are not bound to a pre-assigned Gmail and are verified directly by the code on login." },
+        "issuedByUid": { "type": "string", "description": "Admin UID that generated this code." },
+        "issuedByName": { "type": "string", "description": "Admin display name." },
+        "usedByUid": { "type": "string", "description": "UID of the user who redeemed this code." },
+        "usedByEmail": { "type": "string", "description": "Email of the user who redeemed this code." },
+        "usedAtMillis": { "type": "integer", "description": "Redemption timestamp in epoch milliseconds (0 if unused)." },
+        "expiresAtMillis": { "type": "integer", "description": "Optional expiration timestamp in epoch milliseconds (0 for no expiration)." },
+        "note": { "type": "string", "description": "Optional admin label or assignment note." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["codeHash", "codePreview", "role", "status", "assignedEmail", "issuedByUid", "issuedByName", "usedByUid", "usedByEmail", "usedAtMillis", "expiresAtMillis", "note", "createdAt", "updatedAt"]
+    },
+    "ActivationAttemptState": {
+      "title": "ActivationAttemptState",
+      "description": "Backend brute-force lockout state for failed activation code attempts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID." },
+        "failedAttempts": { "type": "integer", "description": "Consecutive failed activation attempts." },
+        "lockoutTier": { "type": "integer", "description": "Exponential backoff tier." },
+        "lockedUntilMillis": { "type": "integer", "description": "Epoch millis until which activation verification is locked." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "failedAttempts", "lockoutTier", "lockedUntilMillis", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
+    "/role_activation_codes/{codeHash}": {
+      "schema": { "$ref": "#/entities/RoleActivationCode" },
+      "description": "Admin-managed hashed role activation codes for onboarding Mother team roles."
+    },
+    "/activation_attempts/{uid}": {
+      "schema": { "$ref": "#/entities/ActivationAttemptState" },
+      "description": "Per-user brute-force rate-limit lockout state for activation attempts."
+    },
     "/link_codes/{code}": {
       "schema": { "$ref": "#/entities/ArtisanLinkCode" },
       "description": "Mother-generated Child pairing codes."
