@@ -2237,3 +2237,54 @@ test("Toy Photo Sync: allows synced Base64 data URI up to 250KB, partial photoUr
   await assertFails(outsiderDb.collectionGroup("toys").get());
   await assertFails(outsiderDb.doc(`users/${mainAdminUid}/toys/toy_main_photo`).get());
 });
+
+test("Admin Registry & Unregister Cleanup: bootstrapped admin can delete non-self admins/users/sessions/codes while blocking spoofing", async () => {
+  const now = new Date(Date.now() - 5000);
+  const founderUid = "founder_admin_uid";
+  const targetUid = "target_unreg_uid";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc(`admins/${targetUid}`).set({ role: "ADMIN" });
+    await db.doc(`users/${targetUid}`).set({
+      userId: targetUid,
+      displayName: "Target User",
+      email: "batullokhandwala89@gmail.com",
+      role: "ORDER_MANAGER",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.doc(`activation_attempts/${targetUid}`).set({
+      userId: targetUid,
+      failedAttempts: 1,
+      lockoutTier: 0,
+      lockedUntilMillis: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const founderDb = testEnv
+    .authenticatedContext(founderUid, { email: "kundecorate@gmail.com", email_verified: true })
+    .firestore();
+  const unverifiedFounderDb = testEnv
+    .authenticatedContext(founderUid, { email: "kundecorate@gmail.com", email_verified: false })
+    .firestore();
+  const outsiderDb = testEnv
+    .authenticatedContext("outsider_uid", { email: "outsider@gmail.com", email_verified: true })
+    .firestore();
+
+  // Client cannot create, update, or list admins registry
+  await assertFails(founderDb.collection("admins").get());
+  await assertFails(founderDb.doc(`admins/${targetUid}`).set({ role: "ADMIN" }));
+  await assertFails(outsiderDb.doc(`admins/${targetUid}`).delete());
+  await assertFails(unverifiedFounderDb.doc(`admins/${targetUid}`).delete());
+  await assertFails(founderDb.doc(`admins/${founderUid}`).delete());
+
+  // Bootstrapped founder admin can read and delete non-self admin/user/attempt records
+  await assertSucceeds(founderDb.doc(`admins/${targetUid}`).get());
+  await assertSucceeds(founderDb.doc(`admins/${targetUid}`).delete());
+  await assertSucceeds(founderDb.doc(`users/${targetUid}`).delete());
+  await assertSucceeds(founderDb.doc(`activation_attempts/${targetUid}`).delete());
+});
+

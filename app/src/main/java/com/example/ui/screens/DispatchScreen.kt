@@ -5,6 +5,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,9 +27,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -41,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -128,8 +132,10 @@ fun DispatchScreen(
             .sortedBy { it.second }
     }
 
+    val dispatchCityOptions = remember { listOf("Surat", "Mumbai") }
     var dispatchDateMillis by remember { mutableStateOf(today) }
     var dispatchCity by remember { mutableStateOf("") }
+    var dispatchCityExpanded by remember { mutableStateOf(false) }
     var dispatchedBy by remember {
         mutableStateOf(userProfile?.displayName?.ifBlank { "" } ?: "")
     }
@@ -187,371 +193,558 @@ fun DispatchScreen(
                     Card(
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            FormHeaderBanner(title = "Record Order Dispatch")
+                            FormHeaderBanner(
+                                title = "Record Order Dispatch",
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.LocalShipping,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            )
                             Column(
                                 modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-
-                            DatePickerField(
-                                label = "Dispatch Date *",
-                                selectedMillis = dispatchDateMillis,
-                                onDateSelected = { dispatchDateMillis = startOfDayMillis(it) }
-                            )
-
-                            OutlinedTextField(
-                                value = dispatchCity,
-                                onValueChange = { dispatchCity = it },
-                                label = { Text("Dispatch City *") },
-                                placeholder = { Text("e.g. Pune") },
-                                isError = cityErr != null,
-                                supportingText = cityErr?.let { { Text(it) } },
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Words,
-                                    imeAction = ImeAction.Next
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                                ),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("dispatch_city_input")
-                            )
-
-                            OutlinedTextField(
-                                value = dispatchedBy,
-                                onValueChange = { dispatchedBy = it },
-                                label = { Text("Dispatched By (Name) *") },
-                                placeholder = { Text("e.g. Studio Coordinator") },
-                                isError = byErr != null,
-                                supportingText = byErr?.let { { Text(it) } },
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Words,
-                                    imeAction = ImeAction.Next
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                                ),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("dispatched_by_input")
-                            )
-
-                            HorizontalDivider()
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                FormSectionHeader(
-                                    title = "Dispatch Grid",
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedButton(
-                                    enabled = eligibleArtisans.isNotEmpty(),
-                                    onClick = { gridRows.add(DispatchRowState(key = rowSeed++)) },
-                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).testTag("add_dispatch_row")
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = null)
-                                    Text("Add Entry")
-                                }
-                            }
-
-                            if (eligibleArtisans.isEmpty()) {
+                                // Group 1: Dispatch Details
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Text(
-                                            text = "No artisans currently have pending assigned orders ((Qty Assigned - Completed Qty) > 0). Place an order to an artisan first to record a dispatch.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        FormSectionHeader(title = "Dispatch Details", compact = true)
+
+                                        DatePickerField(
+                                            label = "Dispatch Date *",
+                                            selectedMillis = dispatchDateMillis,
+                                            onDateSelected = { dispatchDateMillis = startOfDayMillis(it) }
                                         )
-                                        OutlinedButton(
-                                            onClick = onNavigateToOrders,
-                                            modifier = Modifier
-                                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                                .testTag("dispatch_go_to_orders_button")
+
+                                        ExposedDropdownMenuBox(
+                                            expanded = dispatchCityExpanded,
+                                            onExpandedChange = { dispatchCityExpanded = it }
                                         ) {
-                                            Text("Go to Orders & Placement")
+                                            OutlinedTextField(
+                                                value = dispatchCity,
+                                                onValueChange = {},
+                                                readOnly = true,
+                                                label = { Text("Dispatch City *") },
+                                                placeholder = { Text("Select city") },
+                                                isError = cityErr != null,
+                                                supportingText = cityErr?.let { { Text(it) } },
+                                                trailingIcon = {
+                                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = dispatchCityExpanded)
+                                                },
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                                    .fillMaxWidth()
+                                                    .testTag("dispatch_city_input")
+                                            )
+                                            ExposedDropdownMenu(
+                                                expanded = dispatchCityExpanded,
+                                                onDismissRequest = { dispatchCityExpanded = false },
+                                                modifier = Modifier.background(MaterialTheme.colorScheme.surface)
+                                            ) {
+                                                dispatchCityOptions.forEachIndexed { idx, city ->
+                                                    val isSelected = dispatchCity == city
+                                                    val rowBg = when {
+                                                        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+                                                        idx % 2 == 0 -> MaterialTheme.colorScheme.surface
+                                                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                                                    }
+                                                    val contentColor = if (isSelected) {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    }
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                text = city,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                                color = contentColor
+                                                            )
+                                                        },
+                                                        trailingIcon = if (isSelected) {
+                                                            {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Check,
+                                                                    contentDescription = "Selected",
+                                                                    tint = contentColor,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        } else null,
+                                                        colors = MenuDefaults.itemColors(
+                                                            textColor = contentColor,
+                                                            trailingIconColor = contentColor
+                                                        ),
+                                                        onClick = {
+                                                            dispatchCity = city
+                                                            dispatchCityExpanded = false
+                                                        },
+                                                        modifier = Modifier
+                                                            .background(rowBg)
+                                                            .testTag("dispatch_city_option_${city.lowercase()}")
+                                                    )
+                                                }
+                                            }
                                         }
+
+                                        OutlinedTextField(
+                                            value = dispatchedBy,
+                                            onValueChange = { dispatchedBy = it },
+                                            label = { Text("Dispatched By (Name) *") },
+                                            placeholder = { Text("e.g. Studio Coordinator") },
+                                            isError = byErr != null,
+                                            supportingText = byErr?.let { { Text(it) } },
+                                            keyboardOptions = KeyboardOptions(
+                                                capitalization = KeyboardCapitalization.Words,
+                                                imeAction = ImeAction.Next
+                                            ),
+                                            keyboardActions = KeyboardActions(
+                                                onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                                            ),
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("dispatched_by_input")
+                                        )
                                     }
                                 }
-                            } else {
-                                gridRows.forEachIndexed { index, row ->
-                                    val artisanPendingOrders = pendingAssignments.filter {
-                                        it.artisanId == row.selectedArtisanId && it.pendingBalanceQty > 0L
-                                    }
-                                    var artExpanded by remember(row.key) { mutableStateOf(false) }
-                                    var ordExpanded by remember(row.key) { mutableStateOf(false) }
 
-                                    val remainingAssigned = row.selectedAssignment?.pendingBalanceQty ?: 0L
-                                    val completedNow = row.completedNowText.toLongOrNull() ?: 0L
-                                    val balanceAfter = (remainingAssigned - completedNow).coerceAtLeast(0L)
-                                    val qtyInvalid = row.selectedAssignment != null &&
-                                        (completedNow <= 0L || completedNow > remainingAssigned)
-
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                                        modifier = Modifier.fillMaxWidth()
+                                // Group 2: Dispatch Grid
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        FormSectionHeader(
+                                            title = "Dispatch Grid",
+                                            compact = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedButton(
+                                            enabled = eligibleArtisans.isNotEmpty(),
+                                            onClick = { gridRows.add(DispatchRowState(key = rowSeed++)) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                .testTag("add_dispatch_row")
                                         ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text("Entry #${index + 1}", style = MaterialTheme.typography.labelLarge)
-                                                if (gridRows.size > 1) {
-                                                    IconButton(onClick = { gridRows.removeAt(index) }) {
-                                                        Icon(
-                                                            Icons.Default.RemoveCircleOutline,
-                                                            contentDescription = "Remove entry",
-                                                            tint = MaterialTheme.colorScheme.error
-                                                        )
-                                                    }
-                                                }
-                                            }
+                                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Add Entry")
+                                        }
+                                    }
 
-                                            ExposedDropdownMenuBox(
-                                                expanded = artExpanded,
-                                                onExpandedChange = { artExpanded = it }
+                                    if (eligibleArtisans.isEmpty()) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
-                                                OutlinedTextField(
-                                                    value = row.selectedArtisanName,
-                                                    onValueChange = {},
-                                                    readOnly = true,
-                                                    label = { Text("Artisan Name (Pending > 0) *") },
-                                                    isError = showValidation && row.selectedArtisanId == null,
-                                                    supportingText = if (showValidation && row.selectedArtisanId == null) {
-                                                        { Text("Select an artisan with pending qty") }
-                                                    } else null,
-                                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = artExpanded) },
-                                                    modifier = Modifier
-                                                        .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                                        .fillMaxWidth()
+                                                Text(
+                                                    text = "No artisans currently have pending assigned orders ((Qty Assigned - Completed Qty) > 0). Place an order to an artisan first to record a dispatch.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
-                                                ExposedDropdownMenu(
-                                                    expanded = artExpanded,
-                                                    onDismissRequest = { artExpanded = false }
+                                                OutlinedButton(
+                                                    onClick = onNavigateToOrders,
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                        .testTag("dispatch_go_to_orders_button")
                                                 ) {
-                                                    eligibleArtisans.forEach { (artId, artName) ->
-                                                        DropdownMenuItem(
-                                                            text = { Text(artName) },
-                                                            onClick = {
-                                                                val firstOrd = pendingAssignments.firstOrNull {
-                                                                    it.artisanId == artId && it.pendingBalanceQty > 0L
-                                                                }
-                                                                gridRows[index] = row.copy(
-                                                                    selectedArtisanId = artId,
-                                                                    selectedArtisanName = artName,
-                                                                    selectedAssignment = firstOrd,
-                                                                    completedNowText = ""
-                                                                )
-                                                                artExpanded = false
-                                                            }
-                                                        )
-                                                    }
+                                                    Text("Go to Orders & Placement")
                                                 }
                                             }
+                                        }
+                                    } else {
+                                        gridRows.forEachIndexed { index, row ->
+                                            val artisanPendingOrders = pendingAssignments.filter {
+                                                it.artisanId == row.selectedArtisanId && it.pendingBalanceQty > 0L
+                                            }
+                                            var artExpanded by remember(row.key) { mutableStateOf(false) }
+                                            var ordExpanded by remember(row.key) { mutableStateOf(false) }
 
-                                            if (row.selectedArtisanId != null) {
-                                                ExposedDropdownMenuBox(
-                                                    expanded = ordExpanded,
-                                                    onExpandedChange = { ordExpanded = it }
+                                            val remainingAssigned = row.selectedAssignment?.pendingBalanceQty ?: 0L
+                                            val completedNow = row.completedNowText.toLongOrNull() ?: 0L
+                                            val balanceAfter = (remainingAssigned - completedNow).coerceAtLeast(0L)
+                                            val qtyInvalid = row.selectedAssignment != null &&
+                                                (completedNow <= 0L || completedNow > remainingAssigned)
+                                            val entryHasError = (showValidation && (row.selectedArtisanId == null || row.selectedAssignment == null || qtyInvalid)) ||
+                                                (row.completedNowText.isNotEmpty() && qtyInvalid)
+
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (entryHasError) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                                                ),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                                 ) {
-                                                    OutlinedTextField(
-                                                        value = row.selectedAssignment?.let {
-                                                            "${it.orderCode} • ${it.toyName} (Pending: ${it.pendingBalanceQty})"
-                                                        } ?: "",
-                                                        onValueChange = {},
-                                                        readOnly = true,
-                                                        label = { Text("Assigned Order *") },
-                                                        isError = showValidation && row.selectedAssignment == null,
-                                                        supportingText = if (showValidation && row.selectedAssignment == null) {
-                                                            { Text("Select an assigned order") }
-                                                        } else null,
-                                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = ordExpanded) },
-                                                        modifier = Modifier
-                                                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                                            .fillMaxWidth()
-                                                    )
-                                                    ExposedDropdownMenu(
-                                                        expanded = ordExpanded,
-                                                        onDismissRequest = { ordExpanded = false }
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
                                                     ) {
-                                                        artisanPendingOrders.forEach { asg ->
-                                                            DropdownMenuItem(
-                                                                text = {
-                                                                    Text("${asg.orderCode} • ${asg.toyName} • Pending: ${asg.pendingBalanceQty}")
-                                                                },
-                                                                onClick = {
-                                                                    gridRows[index] = row.copy(
-                                                                        selectedAssignment = asg,
-                                                                        completedNowText = ""
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                                        ) {
+                                                            Text(
+                                                                text = "Entry #${index + 1}",
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                                            )
+                                                        }
+                                                        if (gridRows.size > 1) {
+                                                            IconButton(
+                                                                onClick = { gridRows.removeAt(index) },
+                                                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    Icons.Default.RemoveCircleOutline,
+                                                                    contentDescription = "Remove entry",
+                                                                    tint = MaterialTheme.colorScheme.error
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
+                                                    ExposedDropdownMenuBox(
+                                                        expanded = artExpanded,
+                                                        onExpandedChange = { artExpanded = it }
+                                                    ) {
+                                                        OutlinedTextField(
+                                                            value = row.selectedArtisanName,
+                                                            onValueChange = {},
+                                                            readOnly = true,
+                                                            label = { Text("Artisan Name (Pending > 0) *") },
+                                                            isError = showValidation && row.selectedArtisanId == null,
+                                                            supportingText = if (showValidation && row.selectedArtisanId == null) {
+                                                                { Text("Select an artisan with pending qty") }
+                                                            } else null,
+                                                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = artExpanded) },
+                                                            modifier = Modifier
+                                                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                                                .fillMaxWidth()
+                                                        )
+                                                        ExposedDropdownMenu(
+                                                            expanded = artExpanded,
+                                                            onDismissRequest = { artExpanded = false }
+                                                        ) {
+                                                            eligibleArtisans.forEach { (artId, artName) ->
+                                                                DropdownMenuItem(
+                                                                    text = { Text(artName) },
+                                                                    onClick = {
+                                                                        val firstOrd = pendingAssignments.firstOrNull {
+                                                                            it.artisanId == artId && it.pendingBalanceQty > 0L
+                                                                        }
+                                                                        gridRows[index] = row.copy(
+                                                                            selectedArtisanId = artId,
+                                                                            selectedArtisanName = artName,
+                                                                            selectedAssignment = firstOrd,
+                                                                            completedNowText = ""
+                                                                        )
+                                                                        artExpanded = false
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
+                                                    if (row.selectedArtisanId != null) {
+                                                        ExposedDropdownMenuBox(
+                                                            expanded = ordExpanded,
+                                                            onExpandedChange = { ordExpanded = it }
+                                                        ) {
+                                                            OutlinedTextField(
+                                                                value = row.selectedAssignment?.let {
+                                                                    "${it.orderCode} • ${it.toyName} (Pending: ${it.pendingBalanceQty})"
+                                                                } ?: "",
+                                                                onValueChange = {},
+                                                                readOnly = true,
+                                                                label = { Text("Assigned Order *") },
+                                                                isError = showValidation && row.selectedAssignment == null,
+                                                                supportingText = if (showValidation && row.selectedAssignment == null) {
+                                                                    { Text("Select an assigned order") }
+                                                                } else null,
+                                                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = ordExpanded) },
+                                                                modifier = Modifier
+                                                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                                                    .fillMaxWidth()
+                                                            )
+                                                            ExposedDropdownMenu(
+                                                                expanded = ordExpanded,
+                                                                onDismissRequest = { ordExpanded = false }
+                                                            ) {
+                                                                artisanPendingOrders.forEach { asg ->
+                                                                    DropdownMenuItem(
+                                                                        text = {
+                                                                            Text("${asg.orderCode} • ${asg.toyName} • Pending: ${asg.pendingBalanceQty}")
+                                                                        },
+                                                                        onClick = {
+                                                                            gridRows[index] = row.copy(
+                                                                                selectedAssignment = asg,
+                                                                                completedNowText = ""
+                                                                            )
+                                                                            ordExpanded = false
+                                                                        }
                                                                     )
-                                                                    ordExpanded = false
                                                                 }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    if (row.selectedAssignment != null) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                            verticalAlignment = Alignment.Top
+                                                        ) {
+                                                            OutlinedTextField(
+                                                                value = row.completedNowText,
+                                                                onValueChange = { input ->
+                                                                    gridRows[index] = row.copy(completedNowText = input.filter(Char::isDigit))
+                                                                },
+                                                                label = { Text("Completed Qty *") },
+                                                                placeholder = { Text("e.g. $remainingAssigned") },
+                                                                isError = (showValidation || row.completedNowText.isNotEmpty()) && qtyInvalid,
+                                                                supportingText = if ((showValidation || row.completedNowText.isNotEmpty()) && qtyInvalid) {
+                                                                    { Text("1 to $remainingAssigned") }
+                                                                } else null,
+                                                                keyboardOptions = KeyboardOptions(
+                                                                    keyboardType = KeyboardType.Number,
+                                                                    imeAction = ImeAction.Next
+                                                                ),
+                                                                keyboardActions = KeyboardActions(
+                                                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                                                                ),
+                                                                singleLine = true,
+                                                                modifier = Modifier.weight(1f).bringIntoViewOnIme()
+                                                            )
+                                                            OutlinedTextField(
+                                                                value = balanceAfter.toString(),
+                                                                onValueChange = {},
+                                                                readOnly = true,
+                                                                label = { Text("Balance Qty (Auto)") },
+                                                                singleLine = true,
+                                                                modifier = Modifier.weight(1f)
                                                             )
                                                         }
                                                     }
                                                 }
                                             }
+                                        }
+                                    }
+                                }
 
-                                            if (row.selectedAssignment != null) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                // Group 3: Bundle, Shipping & Attachments
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        FormSectionHeader(title = "Bundle & Shipping", compact = true)
+
+                                        OutlinedTextField(
+                                            value = bundleWeightText,
+                                            onValueChange = { bundleWeightText = it },
+                                            label = { Text("Bundle Weight (kg) *") },
+                                            placeholder = { Text("e.g. 2.5") },
+                                            isError = weightErr != null,
+                                            supportingText = weightErr?.let { { Text(it) } },
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Decimal,
+                                                imeAction = ImeAction.Next
+                                            ),
+                                            keyboardActions = KeyboardActions(
+                                                onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                                            ),
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("bundle_weight_input")
+                                        )
+
+                                        OutlinedTextField(
+                                            value = courierChargesText,
+                                            onValueChange = { courierChargesText = it },
+                                            label = { Text("Courier Charges (₹)") },
+                                            placeholder = { Text("e.g. 150.00 (optional)") },
+                                            isError = courierErr != null,
+                                            supportingText = courierErr?.let { { Text(it) } },
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Decimal,
+                                                imeAction = ImeAction.Done
+                                            ),
+                                            keyboardActions = KeyboardActions(
+                                                onDone = { focusManager.clearFocus() }
+                                            ),
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("courier_charges_input")
+                                        )
+
+                                        MediaPickerField(
+                                            label = "Bundle Photo",
+                                            photoUri = bundlePhotoUri,
+                                            onPhotoSelected = { bundlePhotoUri = it }
+                                        )
+
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
-                                                    OutlinedTextField(
-                                                        value = row.completedNowText,
-                                                        onValueChange = { input ->
-                                                            gridRows[index] = row.copy(completedNowText = input.filter(Char::isDigit))
-                                                        },
-                                                        label = { Text("Completed Qty *") },
-                                                        placeholder = { Text("e.g. $remainingAssigned") },
-                                                        isError = (showValidation || row.completedNowText.isNotEmpty()) && qtyInvalid,
-                                                        supportingText = if ((showValidation || row.completedNowText.isNotEmpty()) && qtyInvalid) {
-                                                            { Text("1 to $remainingAssigned") }
-                                                        } else null,
-                                                        keyboardOptions = KeyboardOptions(
-                                                            keyboardType = KeyboardType.Number,
-                                                            imeAction = ImeAction.Next
-                                                        ),
-                                                        keyboardActions = KeyboardActions(
-                                                            onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                                                        ),
-                                                        singleLine = true,
-                                                        modifier = Modifier.weight(1f).bringIntoViewOnIme()
+                                                    Text("Dispatch Receipt (PDF / File)", style = MaterialTheme.typography.labelLarge)
+                                                    Text(
+                                                        text = receiptName ?: "No receipt attached",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = if (receiptName != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
-                                                    OutlinedTextField(
-                                                        value = balanceAfter.toString(),
-                                                        onValueChange = {},
-                                                        readOnly = true,
-                                                        label = { Text("Balance Qty (Auto)") },
-                                                        modifier = Modifier.weight(1f)
-                                                    )
+                                                }
+                                                Spacer(Modifier.width(8.dp))
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        receiptLauncher.launch(arrayOf("application/pdf", "image/*"))
+                                                    },
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                ) {
+                                                    Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Attach")
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            HorizontalDivider()
-
-                            OutlinedTextField(
-                                value = bundleWeightText,
-                                onValueChange = { bundleWeightText = it },
-                                label = { Text("Bundle Weight (kg) *") },
-                                placeholder = { Text("e.g. 2.5") },
-                                isError = weightErr != null,
-                                supportingText = weightErr?.let { { Text(it) } },
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal,
-                                    imeAction = ImeAction.Next
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                                ),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("bundle_weight_input")
-                            )
-
-                            OutlinedTextField(
-                                value = courierChargesText,
-                                onValueChange = { courierChargesText = it },
-                                label = { Text("Courier Charges (₹)") },
-                                placeholder = { Text("e.g. 150.00 (optional)") },
-                                isError = courierErr != null,
-                                supportingText = courierErr?.let { { Text(it) } },
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal,
-                                    imeAction = ImeAction.Done
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onDone = { focusManager.clearFocus() }
-                                ),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("courier_charges_input")
-                            )
-
-                            MediaPickerField(
-                                label = "Bundle Photo",
-                                photoUri = bundlePhotoUri,
-                                onPhotoSelected = { bundlePhotoUri = it }
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Dispatch Receipt (PDF / File)", style = MaterialTheme.typography.labelLarge)
-                                    Text(
-                                        text = receiptName ?: "No receipt attached",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                val totalDispatchQty = gridRows.sumOf { it.completedNowText.toLongOrNull() ?: 0L }
+                                val rowsValid = gridRows.all { row ->
+                                    val asg = row.selectedAssignment ?: return@all false
+                                    val q = row.completedNowText.toLongOrNull() ?: 0L
+                                    q in 1L..asg.pendingBalanceQty
                                 }
-                                OutlinedButton(
-                                    onClick = {
-                                        receiptLauncher.launch(arrayOf("application/pdf", "image/*"))
-                                    },
-                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                ) {
-                                    Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Attach")
-                                }
-                            }
 
-                            val rowsValid = gridRows.all { row ->
-                                val asg = row.selectedAssignment ?: return@all false
-                                val q = row.completedNowText.toLongOrNull() ?: 0L
-                                q in 1L..asg.pendingBalanceQty
-                            }
-                            if (showValidation && !rowsValid && eligibleArtisans.isNotEmpty()) {
-                                Text(
-                                    text = "Select an artisan, order, and valid Completed Qty for every Dispatch Grid entry.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-
-                            Button(
-                                enabled = !isSubmitting && eligibleArtisans.isNotEmpty(),
-                                onClick = {
-                                    showValidation = true
-                                    val headerValid = Validators.validateRequired(dispatchCity, "City") == null &&
-                                        Validators.validateRequired(dispatchedBy, "Dispatched By") == null &&
-                                        Validators.validatePositiveDouble(bundleWeightText, "Weight") == null &&
-                                        (courierChargesText.isBlank() ||
-                                            Validators.validateNonNegativeDouble(courierChargesText, "Courier Charges") == null)
-                                    if (headerValid && rowsValid) {
-                                        showConfirm = true
+                                if (eligibleArtisans.isNotEmpty() && totalDispatchQty > 0L) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Dispatching Total (${gridRows.size} ${if (gridRows.size == 1) "entry" else "entries"})",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                            Text(
+                                                text = "$totalDispatchQty pcs",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
                                     }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("submit_dispatch_button")
-                            ) {
-                                Text("Submit Dispatch")
-                            }
+                                }
+
+                                if (showValidation && !rowsValid && eligibleArtisans.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.errorContainer,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(12.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Warning,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Select an artisan, order, and valid Completed Qty for every Dispatch Grid entry.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Button(
+                                    enabled = !isSubmitting && eligibleArtisans.isNotEmpty(),
+                                    onClick = {
+                                        showValidation = true
+                                        val headerValid = Validators.validateRequired(dispatchCity, "City") == null &&
+                                            Validators.validateRequired(dispatchedBy, "Dispatched By") == null &&
+                                            Validators.validatePositiveDouble(bundleWeightText, "Weight") == null &&
+                                            (courierChargesText.isBlank() ||
+                                                Validators.validateNonNegativeDouble(courierChargesText, "Courier Charges") == null)
+                                        if (headerValid && rowsValid) {
+                                            showConfirm = true
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("submit_dispatch_button")
+                                ) {
+                                    Text("Submit Dispatch", fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }

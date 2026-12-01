@@ -43,7 +43,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -98,7 +97,11 @@ interface ManufacturingRepository {
     fun observeAllMaterialCalculations(): Flow<List<MaterialCalculationRecord>>
 
     suspend fun ensureBootstrappedAdminProfile(user: FirebaseUser): Result<Unit>
-    suspend fun restoreBatulArtisanRecord(): Result<Unit>
+    suspend fun unregisterTargetRecords(
+        emails: Set<String> = setOf("batullokhandwala89@gmail.com", "batullokhadwala89@gmail.com"),
+        linkCodes: Set<String> = setOf("CCBATUL89")
+    ): Result<Unit>
+    suspend fun unregisterTeamMember(targetUid: String): Result<Unit>
     suspend fun generateRoleActivationCode(
         role: UserRole,
         expiresInDays: Int?,
@@ -269,6 +272,11 @@ class CrochetCraftRepository(
 
     companion object {
         private const val ADMIN_EMAIL = "kundecorate@gmail.com"
+        private val DEFAULT_UNREGISTER_EMAILS = setOf(
+            "batullokhandwala89@gmail.com",
+            "batullokhadwala89@gmail.com"
+        )
+        private val DEFAULT_UNREGISTER_LINK_CODES = setOf("CCBATUL89")
 
         fun createConfiguredFirestore(appContext: Context): FirebaseFirestore {
             val dbId = appContext.getString(R.string.firestore_database_id)
@@ -704,8 +712,12 @@ class CrochetCraftRepository(
             val effectiveIsAdmin = isFounderAdmin || snap.getString("role") == UserRole.ADMIN.name
             if (effectiveIsAdmin) {
                 ensureWorkspacePointerIfMissing(uid, user.email.orEmpty())
+                unregisterTargetRecordsInternal(
+                    actorUid = uid,
+                    emails = DEFAULT_UNREGISTER_EMAILS,
+                    linkCodes = DEFAULT_UNREGISTER_LINK_CODES
+                )
             }
-            restoreBatulArtisanRecord(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -715,104 +727,271 @@ class CrochetCraftRepository(
         }
     }
 
-    override suspend fun restoreBatulArtisanRecord(): Result<Unit> {
-        val user = auth.currentUser ?: return Result.success(Unit)
-        restoreBatulArtisanRecord(user.uid)
-        return Result.success(Unit)
+    override suspend fun unregisterTargetRecords(
+        emails: Set<String>,
+        linkCodes: Set<String>
+    ): Result<Unit> {
+        return try {
+            val actorUid = requireUserId()
+            if (!isAdminActor(actorUid)) {
+                return Result.success(Unit)
+            }
+            unregisterTargetRecordsInternal(
+                actorUid = actorUid,
+                emails = emails,
+                linkCodes = linkCodes
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users")
+            Result.failure(e)
+        }
     }
 
-    private suspend fun restoreBatulArtisanRecord(adminUid: String) {
-        try {
-            val trueWsUid = try {
-                workspaceDoc().get().await().getString("ownerUid")?.takeIf { it.isNotBlank() } ?: adminUid
-            } catch (_: Exception) {
-                adminUid
+    override suspend fun unregisterTeamMember(targetUid: String): Result<Unit> {
+        val path = "users/$targetUid"
+        return try {
+            val actorUid = requireUserId()
+            check(isAdminActor(actorUid)) { "Only an Admin can unregister team members." }
+            require(targetUid.isNotBlank()) { "Target user ID is required." }
+            if (actorUid == targetUid) {
+                throw IllegalStateException("Safeguard: Active Admin cannot unregister their own account.")
             }
-            val targetUids = linkedSetOf(adminUid, trueWsUid)
-            val linkCode = "CCBATUL89"
-            val validEmails = setOf("batullokhandwala89@gmail.com", "batullokhadwala89@gmail.com")
 
-            for (workspaceUid in targetUids) {
-                val col = artisansCol(workspaceUid)
-                val existingDocs = try {
-                    col.get().await().documents
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                val batulDoc = existingDocs.firstOrNull { doc ->
-                    val email = doc.getString("artisanEmail")?.trim()?.lowercase()
-                    email in validEmails
-                }
-
-                if (batulDoc == null) {
-                    val docRef = col.document()
-                    val payload = mapOf(
-                        "userId" to workspaceUid,
-                        "artisanName" to "Batul Lokhandwala",
-                        "artisanEmail" to "batullokhandwala89@gmail.com",
-                        "mobileNo" to "9876543210",
-                        "itsNo" to "ITS89123",
-                        "panNo" to "ABCDE1234F",
-                        "aadharNumber" to "123456789012",
-                        "accountHolderName" to "Batul Lokhandwala",
-                        "bankName" to "State Bank",
-                        "accountNo" to "123456789012",
-                        "branch" to "Main Branch",
-                        "ifscCode" to "SBIN0001234",
-                        "backupContactName" to "Backup Contact",
-                        "backupContactNumber" to "9876501234",
-                        "activeLinkCode" to linkCode,
-                        "active" to true,
-                        "recordedByUid" to adminUid,
-                        "recordedByName" to "System Admin",
-                        "recordedByRole" to UserRole.ADMIN.name,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    docRef.set(payload).await()
-                    try {
-                        val linkPayload = mapOf<String, Any>(
-                            "code" to linkCode,
-                            "motherUid" to workspaceUid,
-                            "artisanId" to docRef.id,
-                            "artisanName" to "Batul Lokhandwala",
-                            "artisanEmail" to "batullokhandwala89@gmail.com",
-                            "claimedByUid" to "",
-                            "active" to true,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                        db.collection("link_codes").document(linkCode).set(linkPayload).await()
-                    } catch (e: Exception) {
-                        Log.w("CrochetCraft", "Link code registration non-fatal: ${e.message}")
-                    }
-                } else {
-                    val updates = mutableMapOf<String, Any>(
-                        "active" to true,
-                        "activeLinkCode" to linkCode,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    try {
-                        val linkPayload = mapOf<String, Any>(
-                            "code" to linkCode,
-                            "motherUid" to workspaceUid,
-                            "artisanId" to batulDoc.id,
-                            "artisanName" to (batulDoc.getString("artisanName") ?: "Batul Lokhandwala"),
-                            "artisanEmail" to (batulDoc.getString("artisanEmail") ?: "batullokhandwala89@gmail.com"),
-                            "claimedByUid" to "",
-                            "active" to true,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                        db.collection("link_codes").document(linkCode).set(linkPayload).await()
-                    } catch (e: Exception) {
-                        Log.w("CrochetCraft", "Link code update non-fatal: ${e.message}")
-                    }
-                    batulDoc.reference.update(updates).await()
+            val targetSnap = userDoc(targetUid).get().await()
+            val targetEmail = targetSnap.getString("email").orEmpty().trim()
+            if (targetEmail.equals(ADMIN_EMAIL, ignoreCase = true)) {
+                throw IllegalStateException("Safeguard: Protected foundation owner cannot be unregistered.")
+            }
+            if (targetSnap.getString("role") == UserRole.ADMIN.name) {
+                val admins = db.collection("users").whereEqualTo("role", UserRole.ADMIN.name).get().await()
+                val remainingAdmins = admins.documents.count { it.id != targetUid }
+                if (remainingAdmins == 0) {
+                    throw IllegalStateException("Safeguard: At least one active Admin must remain enabled.")
                 }
             }
+
+            val emails = if (targetEmail.isNotBlank()) setOf(targetEmail) else emptySet()
+            unregisterTargetRecordsInternal(
+                actorUid = actorUid,
+                emails = emails,
+                linkCodes = emptySet(),
+                explicitUids = setOf(targetUid)
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e("CrochetCraft", "restoreBatulArtisanRecord error: ${e.message}", e)
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun unregisterTargetRecordsInternal(
+        actorUid: String,
+        emails: Set<String>,
+        linkCodes: Set<String>,
+        explicitUids: Set<String> = emptySet()
+    ) {
+        val targetEmails = emails.map { it.trim().lowercase() }
+            .filter { it.isNotBlank() && !it.equals(ADMIN_EMAIL, ignoreCase = true) }
+            .toSet()
+        val targetLinkCodes = linkCodes.map { it.trim().uppercase() }
+            .filter { it.isNotBlank() }
+            .toMutableSet()
+        val matchedUids = explicitUids.map { it.trim() }
+            .filter { it.isNotBlank() && it != actorUid }
+            .toMutableSet()
+        val matchedArtisanIds = mutableSetOf<String>()
+
+        if (targetEmails.isEmpty() && targetLinkCodes.isEmpty() && matchedUids.isEmpty()) return
+
+        // 1. Delete matching Mother App Team Roles / UserProfile documents (users/{uid})
+        try {
+            val allUsersSnap = db.collection("users").get().await()
+            for (doc in allUsersSnap.documents) {
+                val docEmail = doc.getString("email")?.trim()?.lowercase().orEmpty()
+                val docUid = doc.getString("userId")?.takeIf { it.isNotBlank() } ?: doc.id
+                val isProtectedOwner = docEmail == ADMIN_EMAIL.lowercase() || doc.id == actorUid
+                if (!isProtectedOwner && (docEmail in targetEmails || doc.id in matchedUids || docUid in matchedUids)) {
+                    matchedUids += doc.id
+                    matchedUids += docUid
+                    doc.reference.delete().await()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("CrochetCraft", "Unregister users cleanup warning: ${e.message}")
+        }
+
+        // 2. Delete matching Artisan records across all workspaces (users/{uid}/artisans/{artisanId})
+        try {
+            val allArtisansSnap = db.collectionGroup("artisans").get().await()
+            for (doc in allArtisansSnap.documents) {
+                val artisanEmail = doc.getString("artisanEmail")?.trim()?.lowercase().orEmpty()
+                val activeCode = doc.getString("activeLinkCode")?.trim()?.uppercase().orEmpty()
+                if (artisanEmail in targetEmails || activeCode in targetLinkCodes) {
+                    matchedArtisanIds += doc.id
+                    if (activeCode.isNotBlank()) {
+                        targetLinkCodes += activeCode
+                    }
+                    doc.reference.delete().await()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("CrochetCraft", "Unregister artisans cleanup warning: ${e.message}")
+        }
+
+        // 3. Delete matching Linked Artisan Child Sessions (artisan_sessions/{childUid})
+        try {
+            val sessionsSnap = db.collection("artisan_sessions").get().await()
+            for (doc in sessionsSnap.documents) {
+                val childEmail = doc.getString("childEmail")?.trim()?.lowercase().orEmpty()
+                val childUid = doc.getString("childUid")?.takeIf { it.isNotBlank() } ?: doc.id
+                val sessionLinkCode = doc.getString("linkCode")?.trim()?.uppercase().orEmpty()
+                val sessionArtisanId = doc.getString("artisanId").orEmpty()
+                if (childEmail in targetEmails ||
+                    sessionLinkCode in targetLinkCodes ||
+                    sessionArtisanId in matchedArtisanIds ||
+                    doc.id in matchedUids ||
+                    childUid in matchedUids
+                ) {
+                    if (doc.id != actorUid) matchedUids += doc.id
+                    if (childUid != actorUid) matchedUids += childUid
+                    if (sessionArtisanId.isNotBlank()) matchedArtisanIds += sessionArtisanId
+                    if (sessionLinkCode.isNotBlank()) targetLinkCodes += sessionLinkCode
+                    doc.reference.delete().await()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("CrochetCraft", "Unregister artisan_sessions cleanup warning: ${e.message}")
+        }
+
+        // 4. Delete matching Link Codes by exact document ID (link_codes/{code})
+        for (code in targetLinkCodes) {
+            try {
+                val ref = db.collection("link_codes").document(code)
+                if (ref.get().await().exists()) {
+                    ref.delete().await()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("CrochetCraft", "Unregister link_codes/$code cleanup warning: ${e.message}")
+            }
+        }
+
+        // 5. Delete dependent Artisan records across all workspaces (reminders, progress, collections, assignments)
+        if (matchedArtisanIds.isNotEmpty()) {
+            for (groupName in listOf("dispatch_reminders", "artisan_progress_events", "artisan_collections")) {
+                try {
+                    val snap = db.collectionGroup(groupName).get().await()
+                    for (doc in snap.documents) {
+                        if (doc.getString("artisanId") in matchedArtisanIds) {
+                            doc.reference.delete().await()
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("CrochetCraft", "Unregister $groupName cleanup warning: ${e.message}")
+                }
+            }
+
+            try {
+                val assignmentsSnap = db.collectionGroup("assignments").get().await()
+                for (doc in assignmentsSnap.documents) {
+                    if (doc.getString("artisanId") in matchedArtisanIds) {
+                        val assignment = doc.toObject(ArtisanAssignment::class.java)
+                        val ownerUid = doc.reference.parent.parent?.id.orEmpty()
+                        if (assignment != null && assignment.orderId.isNotBlank() && ownerUid.isNotBlank()) {
+                            val orderRef = ordersCol(ownerUid).document(assignment.orderId)
+                            val order = orderRef.get().await().toObject(ToyOrder::class.java)
+                            if (order != null) {
+                                val newAssigned = (order.assignedQty - assignment.qtyAssigned).coerceAtLeast(0L)
+                                val newDispatched = (order.dispatchedQty - assignment.completedQty).coerceAtLeast(0L)
+                                val newStatus = Validators.computeOrderStatus(order.quantity, newAssigned, newDispatched)
+                                orderRef.update(
+                                    mapOf(
+                                        "assignedQty" to newAssigned,
+                                        "dispatchedQty" to newDispatched,
+                                        "status" to newStatus.name,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).await()
+                            }
+                        }
+                        doc.reference.delete().await()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("CrochetCraft", "Unregister assignments cleanup warning: ${e.message}")
+            }
+        }
+
+        // 6. Clean Role Activation Codes (role_activation_codes)
+        try {
+            val codesSnap = roleCodesCol().get().await()
+            for (doc in codesSnap.documents) {
+                val assignedEmail = doc.getString("assignedEmail")?.trim()?.lowercase().orEmpty()
+                val usedByEmail = doc.getString("usedByEmail")?.trim()?.lowercase().orEmpty()
+                val usedByUid = doc.getString("usedByUid").orEmpty()
+                if (assignedEmail in targetEmails || usedByEmail in targetEmails || usedByUid in matchedUids) {
+                    val status = doc.getString("status").orEmpty()
+                    if (status != ActivationCodeStatus.USED.name) {
+                        doc.reference.delete().await()
+                    } else if (doc.getString("note") != "Unregistered user removed") {
+                        doc.reference.update(
+                            mapOf(
+                                "note" to "Unregistered user removed",
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("CrochetCraft", "Unregister role_activation_codes cleanup warning: ${e.message}")
+        }
+
+        // 7. Clean Activation Attempts & Admin Registry (activation_attempts/{uid}, admins/{uid})
+        val currentUser = auth.currentUser
+        val isFounder = currentUser?.email.equals(ADMIN_EMAIL, ignoreCase = true) && currentUser?.isEmailVerified == true
+        for (uid in matchedUids) {
+            if (uid.isBlank() || uid == actorUid) continue
+            try {
+                val attemptRef = activationAttemptDoc(uid)
+                if (attemptRef.get().await().exists()) {
+                    attemptRef.delete().await()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("CrochetCraft", "Unregister activation_attempts/$uid warning: ${e.message}")
+            }
+            if (isFounder) {
+                try {
+                    val adminRef = db.collection("admins").document(uid)
+                    if (adminRef.get().await().exists()) {
+                        adminRef.delete().await()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("CrochetCraft", "Unregister admins/$uid warning: ${e.message}")
+                }
+            }
         }
     }
 

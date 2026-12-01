@@ -422,8 +422,9 @@ service cloud.firestore {
 
     // --- Admin Registry ---
     match /admins/{adminUid} {
-      allow get: if isValidId(adminUid) && isOwner(adminUid);
-      allow list, write: if false;
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isBootstrappedAdmin());
+      allow list, create, update: if false;
+      allow delete: if isValidId(adminUid) && isBootstrappedAdmin() && adminUid != request.auth.uid;
     }
 
     // --- Role Activation Codes (SHA-256 Hash IDs; Admin-issued; atomic single-use claim) ---

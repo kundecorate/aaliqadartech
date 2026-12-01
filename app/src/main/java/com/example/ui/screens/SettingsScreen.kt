@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
@@ -171,6 +172,7 @@ fun SettingsScreen(
     onLockAppNow: () -> Unit,
     onUpdateDisplayName: (String, () -> Unit) -> Unit,
     onUpdateMemberRole: (targetUid: String, newRole: UserRole) -> Unit,
+    onUnregisterMember: (targetUid: String) -> Unit = {},
     onChangeThemeMode: (ThemeMode) -> Unit,
     onChangeColorPalette: (AppColorPalette) -> Unit,
     onChangeActiveHours: (startMinute: Int, endMinute: Int) -> Unit = { _, _ -> },
@@ -182,6 +184,7 @@ fun SettingsScreen(
     var showEditNameDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
     var pendingRoleChange by remember { mutableStateOf<Pair<UserProfile, UserRole>?>(null) }
+    var pendingUnregisterMember by remember { mutableStateOf<UserProfile?>(null) }
 
     var accountExpanded by rememberSaveable { mutableStateOf(false) }
     var pinExpanded by rememberSaveable { mutableStateOf(false) }
@@ -521,6 +524,31 @@ fun SettingsScreen(
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                            }
+                                            if (!isSelf && !isOwnerAccount) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.End
+                                                ) {
+                                                    TextButton(
+                                                        enabled = !isSubmitting,
+                                                        onClick = { pendingUnregisterMember = member },
+                                                        colors = ButtonDefaults.textButtonColors(
+                                                            contentColor = MaterialTheme.colorScheme.error
+                                                        ),
+                                                        modifier = Modifier
+                                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                            .testTag("unregister_member_button_$uid")
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Delete,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Unregister & Delete Records")
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1056,6 +1084,37 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingRoleChange = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingUnregisterMember?.let { member ->
+        AlertDialog(
+            onDismissRequest = { pendingUnregisterMember = null },
+            title = { Text("Unregister Team Member") },
+            text = {
+                Text(
+                    "Unregister ${member.displayName.ifBlank { member.email }} (${member.email}) and delete all associated records across team roles, artisans, linked sessions, codes, and admin rules?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSubmitting,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    onClick = {
+                        val uid = member.userId.ifBlank { member.id }
+                        pendingUnregisterMember = null
+                        onUnregisterMember(uid)
+                    }
+                ) {
+                    Text("Unregister & Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingUnregisterMember = null }) { Text("Cancel") }
             }
         )
     }

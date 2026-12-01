@@ -522,7 +522,7 @@ class MainViewModel(
                     _bootstrapError.value = res.exceptionOrNull()?.localizedMessage
                         ?: "Failed to initialize Admin session"
                 }
-                repository.restoreBatulArtisanRecord()
+                repository.unregisterTargetRecords()
                 _bootstrapComplete.value = true
             }
         } else {
@@ -981,6 +981,18 @@ class MainViewModel(
             _feedbackMessage.value = res.fold(
                 onSuccess = { "Role updated to ${newRole.displayName}" },
                 onFailure = { it.localizedMessage ?: "Failed to update role" }
+            )
+        }
+    }
+
+    fun unregisterTeamMember(targetUid: String) {
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = repository.unregisterTeamMember(targetUid)
+            _isSubmitting.value = false
+            _feedbackMessage.value = res.fold(
+                onSuccess = { "Member unregistered and all associated records removed" },
+                onFailure = { it.localizedMessage ?: "Failed to unregister member" }
             )
         }
     }

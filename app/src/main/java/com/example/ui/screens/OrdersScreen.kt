@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,12 +24,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AssignmentInd
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PostAdd
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -45,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -86,6 +92,7 @@ import com.example.model.Validators
 import com.example.model.formatDate
 import com.example.model.startOfDayMillis
 import com.example.ui.components.AppFormDialog
+import com.example.ui.components.CollapsibleSectionCapsule
 import com.example.ui.components.CompactFormTextField
 import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.DatePickerField
@@ -237,99 +244,254 @@ private fun NewOrderTabContent(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (canManage) {
             item {
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        FormHeaderBanner(title = "Generate New Production Order")
+                        FormHeaderBanner(
+                            title = "Generate New Production Order",
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Default.PostAdd,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        )
                         Column(
                             modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-
-                        DatePickerField(
-                            label = "Order Date *",
-                            selectedMillis = orderDateMillis,
-                            onDateSelected = { orderDateMillis = startOfDayMillis(it) }
-                        )
-
-                        ExposedDropdownMenuBox(
-                            expanded = toyExpanded,
-                            onExpandedChange = { toyExpanded = it }
-                        ) {
-                            OutlinedTextField(
-                                value = selectedToy?.let { "${it.toyName} (${it.toyCode})" } ?: "",
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Toy Name *") },
-                                isError = toyErr != null,
-                                supportingText = toyErr?.let { { Text(it) } },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = toyExpanded) },
-                                modifier = Modifier
-                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                    .fillMaxWidth()
-                            )
-                            ExposedDropdownMenu(
-                                expanded = toyExpanded,
-                                onDismissRequest = { toyExpanded = false }
+                            // Group 1: Order Details
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                toys.forEach { toy ->
-                                    DropdownMenuItem(
-                                        text = { Text("${toy.toyName} (${toy.toyCode}) • ${toy.categoryName}") },
-                                        onClick = {
-                                            selectedToy = toy
-                                            toyExpanded = false
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        FormSectionHeader(
+                                            title = "Order Details",
+                                            compact = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "Lead: ${defaultLeadTimeDays}d",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
                                         }
+                                    }
+
+                                    DatePickerField(
+                                        label = "Order Date *",
+                                        selectedMillis = orderDateMillis,
+                                        onDateSelected = { orderDateMillis = startOfDayMillis(it) }
+                                    )
+
+                                    ExposedDropdownMenuBox(
+                                        expanded = toyExpanded,
+                                        onExpandedChange = { toyExpanded = it }
+                                    ) {
+                                        OutlinedTextField(
+                                            value = selectedToy?.let { "${it.toyName} (${it.toyCode})" } ?: "",
+                                            onValueChange = {},
+                                            readOnly = true,
+                                            singleLine = true,
+                                            label = { Text("Toy Name *") },
+                                            isError = toyErr != null,
+                                            supportingText = toyErr?.let { { Text(it) } },
+                                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = toyExpanded) },
+                                            modifier = Modifier
+                                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                                .fillMaxWidth()
+                                        )
+                                        ExposedDropdownMenu(
+                                            expanded = toyExpanded,
+                                            onDismissRequest = { toyExpanded = false },
+                                            modifier = Modifier.background(MaterialTheme.colorScheme.surface)
+                                        ) {
+                                            toys.forEachIndexed { idx, toy ->
+                                                val isSelected = selectedToy?.id == toy.id
+                                                val rowBg = when {
+                                                    isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+                                                    idx % 2 == 0 -> MaterialTheme.colorScheme.surface
+                                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                                                }
+                                                val primaryTextColor = if (isSelected) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                }
+                                                val secondaryTextColor = if (isSelected) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                            Text(
+                                                                text = "${toy.toyName} (${toy.toyCode})",
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                                color = primaryTextColor,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = toy.categoryName,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = secondaryTextColor
+                                                            )
+                                                        }
+                                                    },
+                                                    trailingIcon = if (isSelected) {
+                                                        {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Check,
+                                                                contentDescription = "Selected",
+                                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
+                                                    } else null,
+                                                    colors = MenuDefaults.itemColors(
+                                                        textColor = primaryTextColor,
+                                                        trailingIconColor = primaryTextColor
+                                                    ),
+                                                    onClick = {
+                                                        selectedToy = toy
+                                                        toyExpanded = false
+                                                    },
+                                                    modifier = Modifier.background(rowBg)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = qtyText,
+                                        onValueChange = { qtyText = it.filter(Char::isDigit) },
+                                        label = { Text("Order Quantity *") },
+                                        placeholder = { Text("e.g. 25") },
+                                        isError = qtyErr != null,
+                                        supportingText = qtyErr?.let { { Text(it) } },
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Number,
+                                            imeAction = ImeAction.Done
+                                        ),
+                                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("order_qty_input")
+                                    )
+
+                                    DatePickerField(
+                                        label = "Desired Dispatch Date *",
+                                        selectedMillis = desiredDispatchMillis,
+                                        onDateSelected = { desiredDispatchMillis = startOfDayMillis(it) },
+                                        errorMessage = dateErr
                                     )
                                 }
                             }
-                        }
 
-                        OutlinedTextField(
-                            value = qtyText,
-                            onValueChange = { qtyText = it.filter(Char::isDigit) },
-                            label = { Text("Order Quantity *") },
-                            placeholder = { Text("e.g. 25") },
-                            isError = qtyErr != null,
-                            supportingText = qtyErr?.let { { Text(it) } },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().bringIntoViewOnIme().testTag("order_qty_input")
-                        )
-
-                        DatePickerField(
-                            label = "Desired Dispatch Date *",
-                            selectedMillis = desiredDispatchMillis,
-                            onDateSelected = { desiredDispatchMillis = startOfDayMillis(it) },
-                            errorMessage = dateErr
-                        )
-
-                        Button(
-                            enabled = !isSubmitting,
-                            onClick = {
-                                showValidation = true
-                                val validQty = Validators.validatePositiveInt(qtyText, "Quantity") == null
-                                if (selectedToy != null && validQty && dateErr == null) {
-                                    showConfirm = true
+                            // Group 2: Order Summary & Primary CTA
+                            val parsedQty = qtyText.toLongOrNull() ?: 0L
+                            if (selectedToy != null && parsedQty > 0L) {
+                                Surface(
+                                    color = if (dateErr != null) MaterialTheme.colorScheme.errorContainer
+                                    else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (dateErr != null) MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = "Order Quantity",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (dateErr != null) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                                else MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                            )
+                                            Text(
+                                                text = "$parsedQty pcs",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (dateErr != null) MaterialTheme.colorScheme.onErrorContainer
+                                                else MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = "Target Dispatch",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (dateErr != null) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                                else MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                            )
+                                            Text(
+                                                text = formatDate(desiredDispatchMillis),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (dateErr != null) MaterialTheme.colorScheme.onErrorContainer
+                                                else MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                    }
                                 }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("generate_order_button")
-                        ) {
-                            Text("Generate New Order")
-                        }
+                            }
+
+                            Button(
+                                enabled = !isSubmitting,
+                                onClick = {
+                                    showValidation = true
+                                    val validQty = Validators.validatePositiveInt(qtyText, "Quantity") == null
+                                    if (selectedToy != null && validQty && dateErr == null) {
+                                        showConfirm = true
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("generate_order_button")
+                            ) {
+                                Text("Generate New Order", fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
@@ -961,6 +1123,7 @@ private fun ArtisanPlacementTabContent(
     var showValidation by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
     var deletingAssignment by remember { mutableStateOf<ArtisanAssignment?>(null) }
+    var assignmentsExpanded by rememberSaveable { mutableStateOf(false) }
 
     val focusManager = LocalFocusManager.current
     val pendingQty = selectedOrder?.pendingToAssignQty ?: 0L
@@ -970,323 +1133,547 @@ private fun ArtisanPlacementTabContent(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (canManage) {
             item {
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        FormHeaderBanner(title = "Place Order to Artisans")
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-
-                        DatePickerField(
-                            label = "Artisan Order Date *",
-                            selectedMillis = artisanOrderDateMillis,
-                            onDateSelected = { artisanOrderDateMillis = startOfDayMillis(it) }
-                        )
-
-                        ExposedDropdownMenuBox(
-                            expanded = toyExpanded,
-                            onExpandedChange = { toyExpanded = it }
-                        ) {
-                            OutlinedTextField(
-                                value = selectedToy?.let { "${it.toyName} (${it.toyCode})" } ?: "",
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Toy Selected *") },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = toyExpanded) },
-                                modifier = Modifier
-                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                    .fillMaxWidth()
-                            )
-                            ExposedDropdownMenu(
-                                expanded = toyExpanded,
-                                onDismissRequest = { toyExpanded = false }
-                            ) {
-                                toys.forEach { toy ->
-                                    val toyPending = orders.filter { it.toyId == toy.id }.sumOf { it.pendingToAssignQty }
-                                    DropdownMenuItem(
-                                        text = { Text("${toy.toyName} (${toy.toyCode}) • Pending: $toyPending") },
-                                        onClick = {
-                                            selectedToy = toy
-                                            toyExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        ExposedDropdownMenuBox(
-                            expanded = orderExpanded,
-                            onExpandedChange = { orderExpanded = it }
-                        ) {
-                            OutlinedTextField(
-                                value = selectedOrder?.let {
-                                    "${it.orderCode} • Pending Qty: ${it.pendingToAssignQty} of ${it.quantity}"
-                                } ?: "No pending orders for this toy",
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Pending Order *") },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = orderExpanded) },
-                                modifier = Modifier
-                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                    .fillMaxWidth()
-                            )
-                            ExposedDropdownMenu(
-                                expanded = orderExpanded,
-                                onDismissRequest = { orderExpanded = false }
-                            ) {
-                                pendingOrdersForToy.forEach { ord ->
-                                    DropdownMenuItem(
-                                        text = { Text("${ord.orderCode} • Pending: ${ord.pendingToAssignQty} (Due ${formatDate(ord.desiredDispatchDateMillis)})") },
-                                        onClick = {
-                                            selectedOrder = ord
-                                            orderExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        HorizontalDivider()
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FormSectionHeader(
-                                title = "Artisan Assignment Grid",
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedButton(
-                                enabled = activeArtisans.isNotEmpty(),
-                                onClick = {
-                                    gridRows.add(PlacementRowState(key = rowSeed++, selectedArtisan = activeArtisans.firstOrNull()))
-                                },
-                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).testTag("add_artisan_row_button")
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null)
-                                Text("Add Artisan")
-                            }
-                        }
-
-                        if (activeArtisans.isEmpty()) {
-                            Surface(
-                                color = WarningAmber.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "No active artisans available. Mark an artisan Active in the Artisans tab to assign orders.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = WarningAmber,
-                                    modifier = Modifier.padding(10.dp)
+                        FormHeaderBanner(
+                            title = "Place Order to Artisans",
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Default.AssignmentInd,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
-                        }
-
-                        gridRows.forEachIndexed { index, row ->
-                            var artExpanded by remember(row.key) { mutableStateOf(false) }
-                            val qtyVal = row.qtyText.toLongOrNull() ?: 0L
-                            val rowErr = if (showValidation) {
-                                when {
-                                    row.selectedArtisan == null -> "Select artisan"
-                                    qtyVal <= 0L -> "Qty > 0"
-                                    else -> null
-                                }
-                            } else null
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.Top
+                        )
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            // Group 1: Order & Schedule Selection
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                ExposedDropdownMenuBox(
-                                    expanded = artExpanded,
-                                    onExpandedChange = { artExpanded = it },
-                                    modifier = Modifier.weight(1.4f)
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    OutlinedTextField(
-                                        value = row.selectedArtisan?.artisanName ?: "",
-                                        onValueChange = {},
-                                        readOnly = true,
-                                        label = { Text("Artisan") },
-                                        isError = rowErr != null && row.selectedArtisan == null,
-                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = artExpanded) },
-                                        modifier = Modifier
-                                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                            .fillMaxWidth()
-                                    )
-                                    ExposedDropdownMenu(
-                                        expanded = artExpanded,
-                                        onDismissRequest = { artExpanded = false }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        activeArtisans.forEach { artisan ->
-                                            DropdownMenuItem(
-                                                text = { Text("${artisan.artisanName} (${artisan.mobileNo})") },
-                                                onClick = {
-                                                    gridRows[index] = row.copy(selectedArtisan = artisan)
-                                                    artExpanded = false
-                                                }
+                                        FormSectionHeader(
+                                            title = "Order Details",
+                                            compact = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (selectedOrder != null) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "Avail: $pendingQty pcs",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    DatePickerField(
+                                        label = "Artisan Order Date *",
+                                        selectedMillis = artisanOrderDateMillis,
+                                        onDateSelected = { artisanOrderDateMillis = startOfDayMillis(it) }
+                                    )
+
+                                    ExposedDropdownMenuBox(
+                                        expanded = toyExpanded,
+                                        onExpandedChange = { toyExpanded = it }
+                                    ) {
+                                        OutlinedTextField(
+                                            value = selectedToy?.let { "${it.toyName} (${it.toyCode})" } ?: "",
+                                            onValueChange = {},
+                                            readOnly = true,
+                                            label = { Text("Toy Selected *") },
+                                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = toyExpanded) },
+                                            modifier = Modifier
+                                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                                .fillMaxWidth()
+                                        )
+                                        ExposedDropdownMenu(
+                                            expanded = toyExpanded,
+                                            onDismissRequest = { toyExpanded = false }
+                                        ) {
+                                            toys.forEach { toy ->
+                                                val toyPending = orders.filter { it.toyId == toy.id }.sumOf { it.pendingToAssignQty }
+                                                DropdownMenuItem(
+                                                    text = { Text("${toy.toyName} (${toy.toyCode}) • Pending: $toyPending") },
+                                                    onClick = {
+                                                        selectedToy = toy
+                                                        toyExpanded = false
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    ExposedDropdownMenuBox(
+                                        expanded = orderExpanded,
+                                        onExpandedChange = { orderExpanded = it }
+                                    ) {
+                                        OutlinedTextField(
+                                            value = selectedOrder?.let {
+                                                "${it.orderCode} • Pending Qty: ${it.pendingToAssignQty} of ${it.quantity}"
+                                            } ?: "No pending orders for this toy",
+                                            onValueChange = {},
+                                            readOnly = true,
+                                            label = { Text("Pending Order *") },
+                                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = orderExpanded) },
+                                            modifier = Modifier
+                                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                                .fillMaxWidth()
+                                        )
+                                        ExposedDropdownMenu(
+                                            expanded = orderExpanded,
+                                            onDismissRequest = { orderExpanded = false }
+                                        ) {
+                                            pendingOrdersForToy.forEach { ord ->
+                                                DropdownMenuItem(
+                                                    text = { Text("${ord.orderCode} • Pending: ${ord.pendingToAssignQty} (Due ${formatDate(ord.desiredDispatchDateMillis)})") },
+                                                    onClick = {
+                                                        selectedOrder = ord
+                                                        orderExpanded = false
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Group 2: Artisan Assignment Grid
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    FormSectionHeader(
+                                        title = "Artisan Assignment Grid",
+                                        compact = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedButton(
+                                        enabled = activeArtisans.isNotEmpty(),
+                                        onClick = {
+                                            gridRows.add(PlacementRowState(key = rowSeed++, selectedArtisan = activeArtisans.firstOrNull()))
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("add_artisan_row_button")
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Add Artisan")
+                                    }
+                                }
+
+                                if (activeArtisans.isEmpty()) {
+                                    Surface(
+                                        color = WarningAmber.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.4f)),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(12.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Warning,
+                                                contentDescription = null,
+                                                tint = WarningAmber,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "No active artisans available. Mark an artisan Active in the Artisans tab to assign orders.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = WarningAmber
                                             )
                                         }
                                     }
                                 }
 
-                                OutlinedTextField(
-                                    value = row.qtyText,
-                                    onValueChange = { input ->
-                                        gridRows[index] = row.copy(qtyText = input.filter(Char::isDigit))
-                                    },
-                                    label = { Text("Qty") },
-                                    placeholder = { Text("e.g. 10") },
-                                    isError = rowErr != null || exceedsPending,
-                                    supportingText = rowErr?.let { { Text(it) } },
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Number,
-                                        imeAction = if (index < gridRows.lastIndex) ImeAction.Next else ImeAction.Done
-                                    ),
-                                    keyboardActions = KeyboardActions(
-                                        onNext = { focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down) },
-                                        onDone = { focusManager.clearFocus() }
-                                    ),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(0.8f).bringIntoViewOnIme()
-                                )
+                                gridRows.forEachIndexed { index, row ->
+                                    var artExpanded by remember(row.key) { mutableStateOf(false) }
+                                    val qtyVal = row.qtyText.toLongOrNull() ?: 0L
+                                    val rowErr = if (showValidation) {
+                                        when {
+                                            row.selectedArtisan == null -> "Select artisan"
+                                            qtyVal <= 0L -> "Qty > 0"
+                                            else -> null
+                                        }
+                                    } else null
 
-                                if (gridRows.size > 1) {
-                                    IconButton(
-                                        onClick = { gridRows.removeAt(index) },
-                                        modifier = Modifier.padding(top = 6.dp)
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (rowErr != null) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Icon(
-                                            Icons.Default.RemoveCircleOutline,
-                                            contentDescription = "Remove artisan row",
-                                            tint = MaterialTheme.colorScheme.error
-                                        )
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                                ) {
+                                                    Text(
+                                                        text = "Artisan #${index + 1}",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                                if (gridRows.size > 1) {
+                                                    IconButton(
+                                                        onClick = { gridRows.removeAt(index) },
+                                                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.RemoveCircleOutline,
+                                                            contentDescription = "Remove artisan row",
+                                                            tint = MaterialTheme.colorScheme.error
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                ExposedDropdownMenuBox(
+                                                    expanded = artExpanded,
+                                                    onExpandedChange = { artExpanded = it },
+                                                    modifier = Modifier.weight(1.45f)
+                                                ) {
+                                                    OutlinedTextField(
+                                                        value = row.selectedArtisan?.artisanName ?: "",
+                                                        onValueChange = {},
+                                                        readOnly = true,
+                                                        singleLine = true,
+                                                        label = { Text("Artisan") },
+                                                        isError = rowErr != null && row.selectedArtisan == null,
+                                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = artExpanded) },
+                                                        modifier = Modifier
+                                                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                                            .fillMaxWidth()
+                                                    )
+                                                    ExposedDropdownMenu(
+                                                        expanded = artExpanded,
+                                                        onDismissRequest = { artExpanded = false },
+                                                        modifier = Modifier.background(MaterialTheme.colorScheme.surface)
+                                                    ) {
+                                                        activeArtisans.forEachIndexed { artIdx, artisan ->
+                                                            val isSelected = row.selectedArtisan?.id == artisan.id
+                                                            val rowBg = when {
+                                                                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+                                                                artIdx % 2 == 0 -> MaterialTheme.colorScheme.surface
+                                                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                                                            }
+                                                            val primaryTextColor = if (isSelected) {
+                                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurface
+                                                            }
+                                                            val secondaryTextColor = if (isSelected) {
+                                                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                                            }
+                                                            DropdownMenuItem(
+                                                                text = {
+                                                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                                        Text(
+                                                                            text = artisan.artisanName,
+                                                                            style = MaterialTheme.typography.bodyMedium,
+                                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                                            color = primaryTextColor,
+                                                                            maxLines = 1,
+                                                                            overflow = TextOverflow.Ellipsis
+                                                                        )
+                                                                        Text(
+                                                                            text = artisan.mobileNo,
+                                                                            style = MaterialTheme.typography.labelSmall,
+                                                                            fontFamily = JetBrainsMonoFontFamily,
+                                                                            color = secondaryTextColor
+                                                                        )
+                                                                    }
+                                                                },
+                                                                trailingIcon = if (isSelected) {
+                                                                    {
+                                                                        Icon(
+                                                                            imageVector = Icons.Default.Check,
+                                                                            contentDescription = "Selected",
+                                                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                            modifier = Modifier.size(18.dp)
+                                                                        )
+                                                                    }
+                                                                } else null,
+                                                                colors = MenuDefaults.itemColors(
+                                                                    textColor = primaryTextColor,
+                                                                    trailingIconColor = primaryTextColor
+                                                                ),
+                                                                onClick = {
+                                                                    gridRows[index] = row.copy(selectedArtisan = artisan)
+                                                                    artExpanded = false
+                                                                },
+                                                                modifier = Modifier.background(rowBg)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+
+                                                OutlinedTextField(
+                                                    value = row.qtyText,
+                                                    onValueChange = { input ->
+                                                        gridRows[index] = row.copy(qtyText = input.filter(Char::isDigit))
+                                                    },
+                                                    label = { Text("Qty") },
+                                                    placeholder = { Text("e.g. 10") },
+                                                    isError = rowErr != null || exceedsPending,
+                                                    supportingText = rowErr?.let { { Text(it) } },
+                                                    keyboardOptions = KeyboardOptions(
+                                                        keyboardType = KeyboardType.Number,
+                                                        imeAction = if (index < gridRows.lastIndex) ImeAction.Next else ImeAction.Done
+                                                    ),
+                                                    keyboardActions = KeyboardActions(
+                                                        onNext = { focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down) },
+                                                        onDone = { focusManager.clearFocus() }
+                                                    ),
+                                                    singleLine = true,
+                                                    modifier = Modifier
+                                                        .weight(0.75f)
+                                                        .bringIntoViewOnIme()
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        Surface(
-                            color = if (exceedsPending) MaterialTheme.colorScheme.errorContainer
-                            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = if (exceedsPending) {
-                                    "Total assigned ($totalGridQty) exceeds pending order qty ($pendingQty)!"
-                                } else {
-                                    "Total Assigning: $totalGridQty / Pending Available: $pendingQty"
+                            // Group 3: Allocation Summary & Submit
+                            Surface(
+                                color = if (exceedsPending) MaterialTheme.colorScheme.errorContainer
+                                else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (exceedsPending) MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (exceedsPending) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Warning,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Total assigned ($totalGridQty) exceeds pending order qty ($pendingQty)!",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                        }
+                                    } else {
+                                        Column {
+                                            Text(
+                                                text = "Total Assigning",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                            )
+                                            Text(
+                                                text = "$totalGridQty pcs",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = "Pending Available",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                            )
+                                            Text(
+                                                text = "$pendingQty pcs",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Button(
+                                enabled = !isSubmitting && selectedOrder != null && !exceedsPending && totalGridQty > 0L,
+                                onClick = {
+                                    showValidation = true
+                                    val validRows = gridRows.all {
+                                        it.selectedArtisan != null && (it.qtyText.toLongOrNull() ?: 0L) > 0L
+                                    }
+                                    if (selectedOrder != null && validRows && !exceedsPending && totalGridQty > 0L) {
+                                        showConfirm = true
+                                    }
                                 },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (exceedsPending) MaterialTheme.colorScheme.onErrorContainer
-                                else MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-
-                        Button(
-                            enabled = !isSubmitting && selectedOrder != null && !exceedsPending && totalGridQty > 0L,
-                            onClick = {
-                                showValidation = true
-                                val validRows = gridRows.all {
-                                    it.selectedArtisan != null && (it.qtyText.toLongOrNull() ?: 0L) > 0L
-                                }
-                                if (selectedOrder != null && validRows && !exceedsPending && totalGridQty > 0L) {
-                                    showConfirm = true
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("submit_placement_button")
-                        ) {
-                            Text("Confirm Artisan Placement")
-                        }
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("submit_placement_button")
+                            ) {
+                                Text("Confirm Artisan Placement", fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
             }
         }
 
-        item {
-            Text("Active Artisan Assignments (${assignments.size})", style = MaterialTheme.typography.titleMedium)
-        }
-
-        if (assignments.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    title = "No Artisan Placements Yet",
-                    subtitle = "Assign pending order quantities to artisans above to start crochet production."
-                )
-            }
-        } else {
-            items(assignments, key = { "${it.userId}:${it.id}" }) { assignment ->
-                val recordedBy = formatRecordedByLabel(
-                    assignment.recordedByName, assignment.recordedByRole, assignment.recordedByUid, assignment.userId, usersById
-                )
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(assignment.artisanName, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "${assignment.orderCode} • ${assignment.toyName}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+        item(key = "active_artisan_assignments_capsule") {
+            CollapsibleSectionCapsule(
+                title = "Active Artisan Assignments",
+                subtitle = if (assignments.isEmpty()) "No placements recorded yet" else "Tap to expand or collapse assigned orders",
+                icon = Icons.AutoMirrored.Filled.Assignment,
+                expanded = assignmentsExpanded,
+                onToggle = { assignmentsExpanded = !assignmentsExpanded },
+                headerTestTag = "active_artisan_assignments_header",
+                badgeText = "${assignments.size}",
+                modifier = Modifier.testTag("active_artisan_assignments_capsule")
+            ) {
+                if (assignments.isEmpty()) {
+                    EmptyStateCard(
+                        title = "No Artisan Placements Yet",
+                        subtitle = "Assign pending order quantities to artisans above to start crochet production."
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        assignments.forEach { assignment ->
+                            val recordedBy = formatRecordedByLabel(
+                                assignment.recordedByName, assignment.recordedByRole, assignment.recordedByUid, assignment.userId, usersById
                             )
-                            Text(
-                                text = "Assigned: ${formatDate(assignment.artisanOrderDateMillis)}" +
-                                    (if (recordedBy != null) " • $recordedBy" else ""),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "Bal: ${assignment.pendingBalanceQty} / ${assignment.qtyAssigned}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                color = if (assignment.pendingBalanceQty > 0L) WarningAmber else SuccessGreen
-                            )
-                            Text(
-                                text = "Completed: ${assignment.completedQty}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (canDelete && (assignment.completedQty == 0L || canOverrideDispatched)) {
-                            IconButton(
-                                onClick = { deletingAssignment = assignment },
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("delete_assignment_${assignment.id}")
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "Delete assignment ${assignment.orderCode}",
-                                    tint = MaterialTheme.colorScheme.error
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = assignment.artisanName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "${assignment.orderCode} • ${assignment.toyName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "Assigned: ${formatDate(assignment.artisanOrderDateMillis)}" +
+                                                (if (recordedBy != null) " • $recordedBy" else ""),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = "Bal: ${assignment.pendingBalanceQty} / ${assignment.qtyAssigned}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            color = if (assignment.pendingBalanceQty > 0L) WarningAmber else SuccessGreen
+                                        )
+                                        Text(
+                                            text = "Completed: ${assignment.completedQty}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (canDelete && (assignment.completedQty == 0L || canOverrideDispatched)) {
+                                        IconButton(
+                                            onClick = { deletingAssignment = assignment },
+                                            modifier = Modifier
+                                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                .testTag("delete_assignment_${assignment.id}")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Delete assignment ${assignment.orderCode}",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

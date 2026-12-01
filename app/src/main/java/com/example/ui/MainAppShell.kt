@@ -661,6 +661,7 @@ fun MainAppShell(currentUserId: String) {
                                     onLockAppNow = viewModel::lockAppNow,
                                     onUpdateDisplayName = viewModel::updateDisplayName,
                                     onUpdateMemberRole = viewModel::updateMemberRole,
+                                    onUnregisterMember = viewModel::unregisterTeamMember,
                                     onChangeThemeMode = viewModel::setThemeMode,
                                     onChangeColorPalette = viewModel::setColorPalette,
                                     onChangeActiveHours = viewModel::setArtisanActiveHours,

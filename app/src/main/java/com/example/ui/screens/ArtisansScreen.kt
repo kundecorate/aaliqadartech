@@ -170,7 +170,7 @@ fun ArtisansScreen(
     onPreviewChildPortal: ((Artisan) -> Unit)? = null
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var activeGroupExpanded by rememberSaveable { mutableStateOf(true) }
+    var activeGroupExpanded by rememberSaveable { mutableStateOf(false) }
     var inactiveGroupExpanded by rememberSaveable { mutableStateOf(false) }
     var editingArtisan by remember { mutableStateOf<Artisan?>(null) }
     var showDialog by remember { mutableStateOf(false) }

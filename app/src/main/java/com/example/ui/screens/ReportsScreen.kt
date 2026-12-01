@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +76,7 @@ import com.example.model.UserRole
 import com.example.model.formatDate
 import com.example.model.formatInr
 import com.example.ui.components.AppFormDialog
+import com.example.ui.components.CollapsibleSectionCapsule
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -597,6 +599,7 @@ private fun ArtisanCompletionTimeChartCard(
 
 @Composable
 private fun OrderedVsDispatchedChartCard(rows: List<ReportRow>) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val visibleRows = rows.take(8)
     val maxVal = (visibleRows.maxOfOrNull { maxOf(it.orderedQty, it.dispatchedQty) } ?: 1L).coerceAtLeast(1L)
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
@@ -604,63 +607,27 @@ private fun OrderedVsDispatchedChartCard(rows: List<ReportRow>) {
     val dispatchedColor = MaterialTheme.colorScheme.secondary
     val totalOrdered = visibleRows.sumOf { it.orderedQty }
     val totalDispatched = visibleRows.sumOf { it.dispatchedQty }
+    val fulfillmentPct = if (totalOrdered > 0) ((totalDispatched * 100.0) / totalOrdered) else 0.0
     val chartHeight = 150.dp
 
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("report_bar_chart_card")
+    CollapsibleSectionCapsule(
+        title = "Ordered vs Dispatched",
+        subtitle = if (rows.size > 8) "Top 8 of ${rows.size} groups" else "${rows.size} group(s) compared",
+        icon = Icons.Default.BarChart,
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
+        headerTestTag = "ordered_vs_dispatched_header",
+        badgeText = "${"%.0f".format(fulfillmentPct)}%",
+        modifier = Modifier.testTag("report_bar_chart_card")
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.BarChart,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "Ordered vs Dispatched",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 42.dp)
-                ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = orderedColor.copy(alpha = 0.12f),
@@ -711,7 +678,6 @@ private fun OrderedVsDispatchedChartCard(rows: List<ReportRow>) {
                         }
                     }
                 }
-            }
 
             Row(
                 modifier = Modifier
@@ -1015,42 +981,95 @@ private fun FulfillmentTrendLineChartCard(rows: List<ReportRow>) {
 
 @Composable
 private fun ReportDataTableCard(groupLabel: String, rows: List<ReportRow>) {
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    var expanded by rememberSaveable { mutableStateOf(false) }
+
+    CollapsibleSectionCapsule(
+        title = "Breakdown Table",
+        subtitle = "$groupLabel-wise ordered, dispatched & pending counts",
+        icon = Icons.Default.TableView,
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
+        headerTestTag = "breakdown_table_header",
+        badgeText = "${rows.size} rows",
+        modifier = Modifier.testTag("report_breakdown_table_card")
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Breakdown Table", style = MaterialTheme.typography.titleMedium)
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text(groupLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.8f))
-                Text("Ord", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.8f))
-                Text("Disp", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.8f))
-                Text("Bal", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.8f))
-                Text("%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.8f))
-            }
-            HorizontalDivider()
-            rows.forEach { row ->
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(groupLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.8f))
+                    Text("Ord", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.8f))
+                    Text("Disp", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.8f))
+                    Text("Bal", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.8f))
+                    Text("%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.8f))
+                }
+            }
+
+            rows.forEachIndexed { idx, row ->
+                val rowBg = if (idx % 2 == 1) {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.24f)
+                } else {
+                    Color.Transparent
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(rowBg)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = row.groupName,
                         style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 3,
                         softWrap = true,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1.8f)
                     )
-                    Text(row.orderedQty.toString(), style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFontFamily, modifier = Modifier.weight(0.8f))
-                    Text(row.dispatchedQty.toString(), style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFontFamily, modifier = Modifier.weight(0.8f))
-                    Text(row.pendingQty.toString(), style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFontFamily, modifier = Modifier.weight(0.8f))
-                    Text("${row.fulfillmentPercent.toInt()}%", style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFontFamily, modifier = Modifier.weight(0.8f))
+                    Text(
+                        text = row.orderedQty.toString(),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(0.8f)
+                    )
+                    Text(
+                        text = row.dispatchedQty.toString(),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(0.8f)
+                    )
+                    Text(
+                        text = row.pendingQty.toString(),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(0.8f)
+                    )
+                    Text(
+                        text = "${row.fulfillmentPercent.toInt()}%",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (row.fulfillmentPercent >= 100f) SuccessGreen else MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(0.8f)
+                    )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                if (idx < rows.lastIndex) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+                }
             }
         }
     }
