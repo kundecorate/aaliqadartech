@@ -53,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,7 +79,9 @@ import com.example.model.Artisan
 import com.example.model.ArtisanAssignment
 import com.example.model.ArtisanPaymentCollection
 import com.example.model.ArtisanProgressEvent
+import com.example.model.BirthdayWishEngine
 import com.example.model.CollectionVerificationStatus
+import com.example.model.DispatchCalendarEngine
 import com.example.model.OrderDispatch
 import com.example.model.ProgressEventStatus
 import com.example.model.Toy
@@ -88,12 +91,16 @@ import com.example.model.UserRole
 import com.example.model.formatDate
 import com.example.model.formatInr
 import com.example.ui.components.AppFormDialog
+import com.example.ui.components.BirthdayCelebrationBanner
+import com.example.ui.components.BirthdayWishDialog
 import com.example.ui.components.CompactFormTextField
+import com.example.ui.components.OtherUsersBirthdayBanner
 import com.example.ui.components.bringIntoViewOnIme
 import com.example.ui.components.formatRecordedByLabel
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
+import kotlinx.coroutines.delay
 
 enum class AppTab(val label: String) {
     DASHBOARD("Dashboard"),
@@ -143,7 +150,30 @@ fun DashboardScreen(
         it.statusEnum == ProgressEventStatus.PENDING_REVIEW
     }
     var rejectingCollection by remember { mutableStateOf<ArtisanPaymentCollection?>(null) }
+    var wishTargetArtisan by remember { mutableStateOf<Artisan?>(null) }
     var quickActionsExpanded by rememberSaveable { mutableStateOf(false) }
+
+    var currentDayKey by remember { mutableStateOf(DispatchCalendarEngine.formatLocalDateKey()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val latest = DispatchCalendarEngine.formatLocalDateKey()
+            if (latest != currentDayKey) currentDayKey = latest
+            delay(30_000L)
+        }
+    }
+
+    val birthdayArtisansToday = remember(artisans, currentDayKey) {
+        BirthdayWishEngine.birthdayArtisansToday(artisans)
+    }
+    val otherBirthdayArtisansToday = remember(artisans, currentDayKey, userProfile?.email) {
+        BirthdayWishEngine.otherBirthdayArtisansToday(
+            artisans = artisans,
+            excludeEmail = userProfile?.email
+        )
+    }
+    val birthdayAdminName = remember(userProfile, usersById, birthdayArtisansToday) {
+        BirthdayWishEngine.resolveAdminDisplayName(userProfile, usersById, birthdayArtisansToday.firstOrNull())
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -202,6 +232,26 @@ fun DashboardScreen(
                             )
                         }
                     }
+                }
+            }
+
+            if (effectiveRole == UserRole.ADMIN) {
+                if (birthdayArtisansToday.isNotEmpty()) {
+                    item(key = "dashboard_birthday_banner") {
+                        BirthdayCelebrationBanner(
+                            birthdayArtisans = birthdayArtisansToday,
+                            adminName = birthdayAdminName,
+                            onOpenWishDialog = { wishTargetArtisan = it }
+                        )
+                    }
+                }
+            } else if (otherBirthdayArtisansToday.isNotEmpty()) {
+                item(key = "dashboard_other_users_birthday_banner") {
+                    OtherUsersBirthdayBanner(
+                        birthdayArtisans = otherBirthdayArtisansToday,
+                        adminName = birthdayAdminName,
+                        onOpenWishDialog = { wishTargetArtisan = it }
+                    )
                 }
             }
 
@@ -765,6 +815,17 @@ fun DashboardScreen(
                 keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() })
             )
         }
+    }
+
+    wishTargetArtisan?.let { celebrant ->
+        val dialogAdminName = remember(userProfile, usersById, celebrant.id) {
+            BirthdayWishEngine.resolveAdminDisplayName(userProfile, usersById, celebrant)
+        }
+        BirthdayWishDialog(
+            artisan = celebrant,
+            adminName = dialogAdminName,
+            onDismiss = { wishTargetArtisan = null }
+        )
     }
 }
 

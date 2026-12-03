@@ -71,6 +71,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -354,6 +355,24 @@ class MainViewModel(
             .collect { emit(it) }
     }
 
+    val childTeamBirthdayDirectory: StateFlow<List<Artisan>> = activeChildSession
+        .flatMapLatest { session ->
+            if (session == null) flowOf(emptyList())
+            else childSyncRepository.observeAllTeamArtisanBirthdays()
+                .map { list -> list.map { it.asCelebrationArtisan } }
+                .catch {
+                    emitAllFallbackTeamBirthdays(session.motherUid)
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<List<Artisan>>.emitAllFallbackTeamBirthdays(motherUid: String) {
+        childSyncRepository.observeTeamArtisanBirthdays(motherUid)
+            .map { list -> list.map { it.asCelebrationArtisan } }
+            .catch { emit(emptyList()) }
+            .collect { emit(it) }
+    }
+
     val childAssignments: StateFlow<List<ArtisanAssignment>> = activeChildSession
         .flatMapLatest { session ->
             if (session == null) flowOf(emptyList())
@@ -407,6 +426,21 @@ class MainViewModel(
         if (artisanId.isBlank()) flowOf(emptySet())
         else themePreferences.observeShownPopupSlots(artisanId, DispatchCalendarEngine.formatLocalDateKey())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
+
+    private val birthdayPopupScopeKey: Flow<String> = combine(activeChildSession, _previewChildArtisan) { session, preview ->
+        val childId = preview?.id ?: session?.artisanId
+        if (!childId.isNullOrBlank()) {
+            "child_$childId"
+        } else {
+            "user_${currentUserId.ifBlank { "default" }}"
+        }
+    }.distinctUntilChanged()
+
+    val seenBirthdayPopupRecord: StateFlow<Pair<String, Set<String>>?> = birthdayPopupScopeKey
+        .flatMapLatest { scopeKey ->
+            themePreferences.observeSeenBirthdayRecord(scopeKey)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
 
     private val _activeReminderPopup = MutableStateFlow<ReminderPopupPrompt?>(null)
     val activeReminderPopup: StateFlow<ReminderPopupPrompt?> = _activeReminderPopup.asStateFlow()
@@ -522,7 +556,6 @@ class MainViewModel(
                     _bootstrapError.value = res.exceptionOrNull()?.localizedMessage
                         ?: "Failed to initialize Admin session"
                 }
-                repository.unregisterTargetRecords()
                 _bootstrapComplete.value = true
             }
         } else {
@@ -558,6 +591,24 @@ class MainViewModel(
                 if (!role.canManageMasterData()) return@collect
                 val toys = (uiState as? UiState.Success)?.data ?: return@collect
                 syncPendingLocalToyPhotos(toys, role)
+            }
+        }
+        viewModelScope.launch {
+            var lastBirthdayDigest = ""
+            combine(artisansState, effectiveRole) { uiState, role ->
+                uiState to role
+            }.collect { (uiState, role) ->
+                if (!role.canManageMasterData()) return@collect
+                val artisans = (uiState as? UiState.Success)?.data ?: return@collect
+                val digest = artisans
+                    .filter { it.id.isNotBlank() && it.dobMillis != null }
+                    .joinToString("|") { "${it.id}:${it.dobMillis}:${it.artisanName}:${it.active}" }
+                if (digest.isNotEmpty() && digest != lastBirthdayDigest) {
+                    val result = repository.syncArtisanBirthdays(artisans)
+                    if (result.isSuccess) {
+                        lastBirthdayDigest = digest
+                    }
+                }
             }
         }
     }
@@ -903,6 +954,25 @@ class MainViewModel(
         }
     }
 
+    fun markBirthdayPopupSeen(celebrantIds: List<String>) {
+        val cleanIds = celebrantIds.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanIds.isEmpty()) return
+        val childId = _previewChildArtisan.value?.id ?: activeChildSession.value?.artisanId
+        val scopeKey = if (!childId.isNullOrBlank()) {
+            "child_$childId"
+        } else {
+            "user_${currentUserId.ifBlank { "default" }}"
+        }
+        val dateKey = DispatchCalendarEngine.formatLocalDateKey()
+        viewModelScope.launch {
+            themePreferences.markBirthdayCelebrantsSeen(
+                scopeKey = scopeKey,
+                dateKey = dateKey,
+                artisanIds = cleanIds
+            )
+        }
+    }
+
     // --- 4-Digit PIN Security System ---
     fun setupPin(pin: String, confirmPin: String, onResult: (PinActionResult) -> Unit) {
         viewModelScope.launch {
@@ -1178,6 +1248,7 @@ class MainViewModel(
         backupContactName: String,
         backupContactNumber: String,
         artisanEmail: String = "",
+        dobMillis: Long? = null,
         active: Boolean = true,
         onSuccess: () -> Unit = {}
     ) {
@@ -1189,7 +1260,7 @@ class MainViewModel(
             val res = repository.saveArtisan(
                 editingId, photoUri, artisanName, mobileNo, itsNo, panNo, aadharNumber,
                 accountHolderName, bankName, accountNo, branch, ifscCode,
-                backupContactName, backupContactNumber, artisanEmail, active,
+                backupContactName, backupContactNumber, artisanEmail, dobMillis, active,
                 ownerUid = ownerUid
             )
             _isSubmitting.value = false

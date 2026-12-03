@@ -566,6 +566,8 @@ fun formatDate(millis: Long): String {
     return SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(millis))
 }
 
+fun formatDobDate(dobMillis: Long?): String = BirthdayWishEngine.formatDobDate(dobMillis)
+
 fun formatShortDate(millis: Long): String {
     if (millis <= 0L) return "-"
     return SimpleDateFormat("dd/MM/yy", Locale.US).format(Date(millis))

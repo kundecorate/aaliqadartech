@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +76,8 @@ import com.example.data.ChildSyncRepository
 import com.example.data.CrochetCraftRepository
 import com.example.data.NetworkStatusObserver
 import com.example.data.ThemePreferences
+import com.example.model.BirthdayWishEngine
+import com.example.model.DispatchCalendarEngine
 import com.example.model.ProgressEventStatus
 import com.example.model.ThemeMode
 import com.example.model.UserRole
@@ -86,6 +89,7 @@ import com.example.ui.auth.ActivationScreen
 import com.example.ui.auth.PinLockScreen
 import com.example.ui.auth.reauthenticateCurrentUserWithGoogle
 import com.example.ui.auth.signOutUser
+import com.example.ui.components.BirthdayCelebrationPopupDialog
 import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.CrochetTopBar
 import com.example.ui.components.DispatchReminderPopupDialog
@@ -166,6 +170,7 @@ fun MainAppShell(currentUserId: String) {
     val materialCalculationsState by viewModel.materialCalculationsState.collectAsStateWithLifecycle()
     val activeChildSession by viewModel.activeChildSession.collectAsStateWithLifecycle()
     val childArtisanProfile by viewModel.childArtisanProfile.collectAsStateWithLifecycle()
+    val childTeamBirthdayDirectory by viewModel.childTeamBirthdayDirectory.collectAsStateWithLifecycle()
     val childToys by viewModel.childToys.collectAsStateWithLifecycle()
     val childAssignments by viewModel.childAssignments.collectAsStateWithLifecycle()
     val childCollections by viewModel.childCollections.collectAsStateWithLifecycle()
@@ -175,6 +180,7 @@ fun MainAppShell(currentUserId: String) {
     val workspaceOwnerUid by viewModel.workspaceOwnerUid.collectAsStateWithLifecycle()
     val artisanScheduleConfig by viewModel.artisanScheduleConfig.collectAsStateWithLifecycle()
     val shownPopupSlotsToday by viewModel.shownPopupSlotsToday.collectAsStateWithLifecycle()
+    val seenBirthdayPopupRecord by viewModel.seenBirthdayPopupRecord.collectAsStateWithLifecycle()
     val activeReminderPopup by viewModel.activeReminderPopup.collectAsStateWithLifecycle()
     val reportSummary by viewModel.reportSummary.collectAsStateWithLifecycle()
     val reportFilters by viewModel.reportFilters.collectAsStateWithLifecycle()
@@ -260,6 +266,37 @@ fun MainAppShell(currentUserId: String) {
     val isInitialLoading = isActivated && !isChildMode && listOf(
         toysState, artisansState, ordersState
     ).any { it is UiState.Loading }
+
+    var birthdayPopupDismissed by rememberSaveable(
+        currentUserId,
+        isUnlocked,
+        previewChildArtisan?.id
+    ) {
+        mutableStateOf(false)
+    }
+    val popupBirthdayArtisans = remember(
+        isChildMode,
+        previewChildArtisan,
+        childArtisanProfile,
+        artisansState,
+        seenBirthdayPopupRecord
+    ) {
+        val todaysCelebrants = BirthdayWishEngine.resolveStartupCelebrants(
+            isChildMode = isChildMode,
+            childArtisan = previewChildArtisan ?: childArtisanProfile,
+            teamArtisans = (artisansState as? UiState.Success)?.data
+        )
+        BirthdayWishEngine.filterUnseenCelebrants(
+            celebrants = todaysCelebrants,
+            seenRecord = seenBirthdayPopupRecord,
+            todayDateKey = DispatchCalendarEngine.formatLocalDateKey()
+        )
+    }
+    val showBirthdayPopup = isActivated &&
+        isUnlocked &&
+        !birthdayPopupDismissed &&
+        popupBirthdayArtisans.isNotEmpty() &&
+        !showSignOutDialog
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
@@ -470,6 +507,12 @@ fun MainAppShell(currentUserId: String) {
                                 artisanId = targetArtisanId,
                                 artisanName = targetArtisanName,
                                 artisanProfile = previewChildArtisan ?: childArtisanProfile,
+                                adminName = com.example.model.BirthdayWishEngine.resolveAdminDisplayName(
+                                    userProfile = userProfile,
+                                    usersById = usersById,
+                                    artisan = previewChildArtisan ?: childArtisanProfile
+                                ),
+                                fellowBirthdayArtisans = if (isPreviewChild) artisans else childTeamBirthdayDirectory,
                                 linkCode = previewChildArtisan?.activeLinkCode ?: activeChildSession?.linkCode.orEmpty(),
                                 isPreviewMode = isPreviewChild,
                                 isOnline = isOnline,
@@ -572,6 +615,7 @@ fun MainAppShell(currentUserId: String) {
                                     collections = collections,
                                     progressEvents = progressEvents,
                                     childSessions = childSessions,
+                                    userProfile = userProfile,
                                     usersById = usersById,
                                     isSubmitting = isSubmitting,
                                     onSaveArtisan = viewModel::saveArtisan,
@@ -704,26 +748,42 @@ fun MainAppShell(currentUserId: String) {
         }
         }
         }
-    }
 
-    if (isUnlocked && activeReminderPopup != null) {
-        DispatchReminderPopupDialog(
-            prompt = activeReminderPopup!!,
-            onDismiss = viewModel::dismissReminderPopup
-        )
-    }
+        if (showBirthdayPopup) {
+            BirthdayCelebrationPopupDialog(
+                birthdayArtisans = popupBirthdayArtisans,
+                adminName = BirthdayWishEngine.resolveAdminDisplayName(
+                    userProfile = userProfile,
+                    usersById = usersById,
+                    artisan = popupBirthdayArtisans.firstOrNull()
+                ),
+                onContinueToApp = {
+                    viewModel.markBirthdayPopupSeen(popupBirthdayArtisans.map { it.id })
+                    birthdayPopupDismissed = true
+                },
+                onDismiss = { birthdayPopupDismissed = true }
+            )
+        }
 
-    if (showSignOutDialog) {
-        ConfirmationDialog(
-            title = "Sign Out",
-            message = "Sign out of Crochet Craft? Offline cached data remains synced with your Google account.",
-            confirmLabel = "Sign Out",
-            onConfirm = {
-                showSignOutDialog = false
-                signOutUser(credentialManager, scope)
-            },
-            onDismiss = { showSignOutDialog = false }
-        )
+        if (isUnlocked && activeReminderPopup != null && !showBirthdayPopup) {
+            DispatchReminderPopupDialog(
+                prompt = activeReminderPopup!!,
+                onDismiss = viewModel::dismissReminderPopup
+            )
+        }
+
+        if (showSignOutDialog) {
+            ConfirmationDialog(
+                title = "Sign Out",
+                message = "Sign out of Crochet Craft? Offline cached data remains synced with your Google account.",
+                confirmLabel = "Sign Out",
+                onConfirm = {
+                    showSignOutDialog = false
+                    signOutUser(credentialManager, scope)
+                },
+                onDismiss = { showSignOutDialog = false }
+            )
+        }
     }
 }
 

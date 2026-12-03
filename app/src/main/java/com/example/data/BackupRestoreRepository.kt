@@ -258,6 +258,7 @@ class BackupRestoreRepository(
                     "dispatch_reminders",
                     "assignments",
                     "orders",
+                    "artisan_birthdays",
                     "artisans",
                     "toys",
                     "materials",
@@ -340,6 +341,22 @@ class BackupRestoreRepository(
                     val ref = userDoc(workspaceUid).collection("artisans").document(item.id)
                     batcher.set(ref, BackupPayloadMapper.artisanCreatePayload(item, workspaceUid, serverTs), approxBytes = estBytes)
                     createdCount++
+                }
+                if (item.dobMillis != null) {
+                    val targetOwner = existing?.ownerUid?.ifBlank { workspaceUid } ?: workspaceUid
+                    val bdayRef = userDoc(targetOwner).collection("artisan_birthdays").document(item.id)
+                    batcher.set(
+                        bdayRef,
+                        mapOf(
+                            "userId" to targetOwner,
+                            "artisanId" to item.id,
+                            "artisanName" to item.artisanName.trim().take(100).ifBlank { "Artisan" },
+                            "dobMillis" to item.dobMillis,
+                            "active" to item.active,
+                            "updatedAt" to serverTs
+                        ),
+                        approxBytes = 256
+                    )
                 }
                 processedOps++
             }

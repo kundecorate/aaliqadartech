@@ -112,6 +112,7 @@ class BackupRestoreCodecTest {
                     photoUri = "https://example.com/artisan.jpg",
                     artisanName = "Fatima Noor",
                     mobileNo = "9876543210",
+                    dobMillis = -146188800_000L, // 1965-05-15T00:00:00Z (pre-1970 negative millis)
                     itsNo = "ITS90123",
                     panNo = "ABCDE1234F",
                     aadharNumber = "123456789012",
@@ -371,6 +372,9 @@ class BackupRestoreCodecTest {
         val blankAadhar = base.copy(artisans = listOf(base.artisans.first().copy(aadharNumber = "")))
         BackupRestoreCodec.validateArchive(blankAadhar)
 
+        val futureDob = base.copy(artisans = listOf(base.artisans.first().copy(dobMillis = System.currentTimeMillis() + 5 * 86_400_000L)))
+        assertTrue(runCatching { BackupRestoreCodec.validateArchive(futureDob) }.isFailure)
+
         val badOrderDates = base.copy(
             orders = listOf(
                 base.orders.first().copy(desiredDispatchDateMillis = base.orders.first().orderDateMillis - 1L)
@@ -405,6 +409,7 @@ class BackupRestoreCodecTest {
         val artisanCreateValid = BackupPayloadMapper.artisanCreatePayload(artisanWithAadhar, "target_ws", ts)
         assertEquals("123456789012", artisanCreateValid["aadharNumber"])
         assertEquals("ADMIN", artisanCreateValid["recordedByRole"])
+        assertEquals(-146188800_000L, artisanCreateValid["dobMillis"])
 
         // ProgressEvent create must start PENDING_REVIEW and use currentAdminUid as submittedByUid
         val ev = sample.progressEvents.first()

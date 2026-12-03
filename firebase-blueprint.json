@@ -75,6 +75,7 @@
         "photoUri": { "type": "string", "description": "Optional artisan photo URI." },
         "artisanName": { "type": "string", "description": "Artisan full name." },
         "mobileNo": { "type": "string", "description": "10-digit mobile number." },
+        "dobMillis": { "type": "integer", "description": "Optional Artisan date of birth in UTC-midnight epoch milliseconds." },
         "itsNo": { "type": "string", "description": "Foundation ITS identifier." },
         "panNo": { "type": "string", "description": "PAN number matching ^[A-Z]{5}[0-9]{4}[A-Z]$." },
         "aadharNumber": { "type": "string", "description": "12-digit numeric Aadhar number matching ^[0-9]{12}$." },
@@ -92,6 +93,20 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },
       "required": ["userId", "artisanName", "mobileNo", "itsNo", "panNo", "accountHolderName", "bankName", "accountNo", "branch", "ifscCode", "backupContactName", "backupContactNumber", "createdAt", "updatedAt"]
+    },
+    "ArtisanBirthdayEntry": {
+      "title": "ArtisanBirthdayEntry",
+      "description": "Privacy-safe directory entry containing only artisan display name and optional DOB for Happy Threads birthday banners.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner user ID." },
+        "artisanId": { "type": "string", "description": "Referenced Artisan ID." },
+        "artisanName": { "type": "string", "description": "Artisan display name." },
+        "dobMillis": { "type": "integer", "description": "Optional Artisan date of birth in UTC-midnight epoch milliseconds." },
+        "active": { "type": "boolean", "description": "Whether the artisan is active." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "artisanId", "artisanName", "active", "updatedAt"]
     },
     "ToyOrder": {
       "title": "ToyOrder",
@@ -359,6 +374,10 @@
     "/users/{userId}/artisans/{artisanId}": {
       "schema": { "$ref": "#/entities/Artisan" },
       "description": "Artisan profiles with KYC and bank details."
+    },
+    "/users/{userId}/artisan_birthdays/{artisanId}": {
+      "schema": { "$ref": "#/entities/ArtisanBirthdayEntry" },
+      "description": "Privacy-safe birthday directory mirrored from artisans for team and paired Artisan Dashboards."
     },
     "/users/{userId}/orders/{orderId}": {
       "schema": { "$ref": "#/entities/ToyOrder" },

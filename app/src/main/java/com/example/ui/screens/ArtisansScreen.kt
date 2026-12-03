@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -96,6 +97,7 @@ import com.example.model.ArtisanFinancialSummary
 import com.example.model.ArtisanPaymentCollection
 import com.example.model.ArtisanProgressEvent
 import com.example.model.AssignmentFinancialStatus
+import com.example.model.BirthdayWishEngine
 import com.example.model.CollectionVerificationStatus
 import com.example.model.PaymentMode
 import com.example.model.ProgressEventStatus
@@ -103,9 +105,12 @@ import com.example.model.Toy
 import com.example.model.UserRole
 import com.example.model.Validators
 import com.example.model.formatDate
+import com.example.model.formatDobDate
 import com.example.model.formatInr
 import com.example.model.startOfDayMillis
 import com.example.ui.components.AppFormDialog
+import com.example.ui.components.BirthdayCelebrationBanner
+import com.example.ui.components.BirthdayWishDialog
 import com.example.ui.components.CompactFormTextField
 import com.example.ui.components.CompactSearchField
 import com.example.ui.components.ConfirmationDialog
@@ -113,6 +118,7 @@ import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FormSectionHeader
 import com.example.ui.components.MediaPickerField
+import com.example.ui.components.OptionalDobPickerField
 import com.example.ui.components.RoleRestrictedBanner
 import com.example.ui.components.bringIntoViewOnIme
 import com.example.ui.components.formatRecordedByLabel
@@ -135,6 +141,7 @@ fun ArtisansScreen(
     collections: List<ArtisanPaymentCollection>,
     progressEvents: List<ArtisanProgressEvent> = emptyList(),
     childSessions: List<ArtisanChildSession> = emptyList(),
+    userProfile: com.example.model.UserProfile? = null,
     usersById: Map<String, com.example.model.UserProfile> = emptyMap(),
     isSubmitting: Boolean,
     onSaveArtisan: (
@@ -142,7 +149,7 @@ fun ArtisansScreen(
         itsNo: String, panNo: String, aadharNumber: String, accountHolderName: String, bankName: String,
         accountNo: String, branch: String, ifscCode: String,
         backupContactName: String, backupContactNumber: String, artisanEmail: String,
-        active: Boolean,
+        dobMillis: Long?, active: Boolean,
         onDone: () -> Unit
     ) -> Unit,
     onToggleArtisanActive: (Artisan, Boolean) -> Unit = { _, _ -> },
@@ -178,11 +185,17 @@ fun ArtisansScreen(
     var collectTarget by remember { mutableStateOf<CollectTarget?>(null) }
     var deletingCollection by remember { mutableStateOf<ArtisanPaymentCollection?>(null) }
     var rejectingCollection by remember { mutableStateOf<ArtisanPaymentCollection?>(null) }
+    var wishTargetArtisan by remember { mutableStateOf<Artisan?>(null) }
 
     val canEdit = effectiveRole.canManageMasterData()
     val canCollect = effectiveRole.canCollectPayments()
     val canVerify = effectiveRole.canVerifyCollections()
     val canDelete = effectiveRole.canDeleteRecords()
+
+    val birthdayArtisansToday = remember(artisans) { BirthdayWishEngine.birthdayArtisansToday(artisans) }
+    val birthdayAdminName = remember(userProfile, usersById, birthdayArtisansToday) {
+        BirthdayWishEngine.resolveAdminDisplayName(userProfile, usersById, birthdayArtisansToday.firstOrNull())
+    }
 
     val pendingVerificationQueue = remember(collections) {
         collections.filter { it.verificationStatusEnum == CollectionVerificationStatus.PENDING_VERIFICATION }
@@ -191,20 +204,31 @@ fun ArtisansScreen(
         progressEvents.filter { it.statusEnum == ProgressEventStatus.PENDING_REVIEW }
     }
 
-    val filtered = remember(artisans, searchQuery) {
-        artisans.filter {
-            searchQuery.isBlank() ||
-                it.artisanName.contains(searchQuery, ignoreCase = true) ||
-                it.artisanEmail.contains(searchQuery, ignoreCase = true) ||
-                it.mobileNo.contains(searchQuery) ||
-                it.itsNo.contains(searchQuery, ignoreCase = true) ||
-                it.aadharNumber.contains(searchQuery)
+    val normalizedQuery = remember(searchQuery) {
+        searchQuery.trim().replace(Regex("\\s+"), " ")
+    }
+    val filtered = remember(artisans, normalizedQuery) {
+        artisans.filter { artisan ->
+            if (normalizedQuery.isBlank()) {
+                true
+            } else {
+                val normalizedName = artisan.artisanName.trim().replace(Regex("\\s+"), " ")
+                val queryTokens = normalizedQuery.split(' ')
+                normalizedName.contains(normalizedQuery, ignoreCase = true) ||
+                    queryTokens.all { token -> normalizedName.contains(token, ignoreCase = true) } ||
+                    artisan.artisanEmail.contains(normalizedQuery, ignoreCase = true) ||
+                    artisan.mobileNo.contains(normalizedQuery) ||
+                    artisan.itsNo.contains(normalizedQuery, ignoreCase = true) ||
+                    artisan.aadharNumber.contains(normalizedQuery)
+            }
         }
     }
     val activeArtisans = remember(filtered) { filtered.filter { it.active } }
     val inactiveArtisans = remember(filtered) { filtered.filter { !it.active } }
-    val showActiveItems = activeGroupExpanded || (searchQuery.isNotBlank() && activeArtisans.isNotEmpty())
-    val showInactiveItems = inactiveGroupExpanded || (searchQuery.isNotBlank() && inactiveArtisans.isNotEmpty())
+    val totalActiveCount = remember(artisans) { artisans.count { it.active } }
+    val totalInactiveCount = remember(artisans) { artisans.count { !it.active } }
+    val showActiveItems = activeGroupExpanded || (normalizedQuery.isNotBlank() && activeArtisans.isNotEmpty())
+    val showInactiveItems = inactiveGroupExpanded || (normalizedQuery.isNotBlank() && inactiveArtisans.isNotEmpty())
 
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
@@ -251,11 +275,42 @@ fun ArtisansScreen(
                     modifier = Modifier.testTag("artisan_search_input")
                 )
 
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("artisan_total_count_banner")
+                ) {
+                    Text(
+                        text = if (normalizedQuery.isBlank()) {
+                            "Total Artisans: ${artisans.size} • Active: $totalActiveCount • Inactive: $totalInactiveCount"
+                        } else {
+                            "Showing ${filtered.size} of ${artisans.size} artisans (Active: ${activeArtisans.size} • Inactive: ${inactiveArtisans.size})"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 88.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (birthdayArtisansToday.isNotEmpty()) {
+                        item(key = "artisans_birthday_banner") {
+                            BirthdayCelebrationBanner(
+                                birthdayArtisans = birthdayArtisansToday,
+                                adminName = birthdayAdminName,
+                                onOpenWishDialog = { wishTargetArtisan = it }
+                            )
+                        }
+                    }
+
                     if (pendingVerificationQueue.isNotEmpty() || pendingProgressQueue.isNotEmpty()) {
                         item {
                             AdminVerificationQueueCard(
@@ -357,7 +412,8 @@ fun ArtisansScreen(
                                         onVerifyProgress = onVerifyProgress,
                                         onGenerateLinkCode = { onGenerateLinkCode(artisan) },
                                         onRevokeChildLink = { onRevokeChildLink(artisan) },
-                                        onPreviewChildPortal = onPreviewChildPortal?.let { cb -> { cb(artisan) } }
+                                        onPreviewChildPortal = onPreviewChildPortal?.let { cb -> { cb(artisan) } },
+                                        onWishBirthday = { wishTargetArtisan = artisan }
                                     )
                                 }
                             }
@@ -429,7 +485,8 @@ fun ArtisansScreen(
                                         onVerifyProgress = onVerifyProgress,
                                         onGenerateLinkCode = { onGenerateLinkCode(artisan) },
                                         onRevokeChildLink = { onRevokeChildLink(artisan) },
-                                        onPreviewChildPortal = onPreviewChildPortal?.let { cb -> { cb(artisan) } }
+                                        onPreviewChildPortal = onPreviewChildPortal?.let { cb -> { cb(artisan) } },
+                                        onWishBirthday = { wishTargetArtisan = artisan }
                                     )
                                 }
                             }
@@ -444,13 +501,24 @@ fun ArtisansScreen(
         ArtisanFormDialog(
             editingArtisan = editingArtisan,
             isSubmitting = isSubmitting,
-            onSave = { photo, name, mobile, its, pan, aadhar, holder, bank, accNo, branch, ifsc, bName, bNum, email, active ->
+            onSave = { photo, name, mobile, dob, its, pan, aadhar, holder, bank, accNo, branch, ifsc, bName, bNum, email, active ->
                 onSaveArtisan(
                     editingArtisan?.id, photo, name, mobile, its, pan, aadhar,
-                    holder, bank, accNo, branch, ifsc, bName, bNum, email, active
+                    holder, bank, accNo, branch, ifsc, bName, bNum, email, dob, active
                 ) { showDialog = false }
             },
             onDismiss = { showDialog = false }
+        )
+    }
+
+    wishTargetArtisan?.let { celebrant ->
+        val dialogAdminName = remember(userProfile, usersById, celebrant.id) {
+            BirthdayWishEngine.resolveAdminDisplayName(userProfile, usersById, celebrant)
+        }
+        BirthdayWishDialog(
+            artisan = celebrant,
+            adminName = dialogAdminName,
+            onDismiss = { wishTargetArtisan = null }
         )
     }
 
@@ -825,10 +893,12 @@ private fun ArtisanCard(
     onVerifyProgress: (ArtisanProgressEvent, Boolean) -> Unit,
     onGenerateLinkCode: () -> Unit,
     onRevokeChildLink: () -> Unit,
-    onPreviewChildPortal: (() -> Unit)?
+    onPreviewChildPortal: (() -> Unit)?,
+    onWishBirthday: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     val statusColor = if (artisan.active) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
+    val isBirthday = remember(artisan.dobMillis) { BirthdayWishEngine.isBirthdayToday(artisan.dobMillis) }
     var expanded by rememberSaveable(artisan.id) { mutableStateOf(false) }
 
     Card(
@@ -842,11 +912,11 @@ private fun ArtisanCard(
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
         border = BorderStroke(
-            1.dp,
-            if (artisan.active) {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
-            } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            width = if (isBirthday) 1.5.dp else 1.dp,
+            color = when {
+                isBirthday -> CoralWarm.copy(alpha = 0.6f)
+                artisan.active -> MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
             }
         ),
         modifier = Modifier
@@ -865,19 +935,55 @@ private fun ArtisanCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = statusColor.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
-                        modifier = Modifier.testTag("artisan_status_badge_${artisan.id}")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Text(
-                            text = if (artisan.active) "Active" else "Inactive",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = statusColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = statusColor.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
+                            modifier = Modifier.testTag("artisan_status_badge_${artisan.id}")
+                        ) {
+                            Text(
+                                text = if (artisan.active) "Active" else "Inactive",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = statusColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (isBirthday) {
+                            Surface(
+                                onClick = onWishBirthday,
+                                shape = RoundedCornerShape(999.dp),
+                                color = CoralWarm.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, CoralWarm.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("wish_artisan_badge_${artisan.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Cake,
+                                        contentDescription = "Wish Happy Birthday to ${artisan.artisanName}",
+                                        tint = CoralWarm,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Birthday • Wish",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CoralWarm
+                                    )
+                                }
+                            }
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
@@ -1019,6 +1125,48 @@ private fun ArtisanCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.testTag("artisan_aadhar_text_${artisan.id}")
                             )
+                        }
+                        if (artisan.dobMillis != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Cake,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = if (isBirthday) CoralWarm else MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "DOB: ${formatDobDate(artisan.dobMillis)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    color = if (isBirthday) CoralWarm else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isBirthday) FontWeight.SemiBold else FontWeight.Normal,
+                                    modifier = Modifier.testTag("artisan_dob_text_${artisan.id}")
+                                )
+                            }
+                        }
+                        if (isBirthday) {
+                            FilledTonalButton(
+                                onClick = onWishBirthday,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("wish_artisan_button_${artisan.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Cake,
+                                    contentDescription = null,
+                                    tint = CoralWarm,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Wish Happy Birthday",
+                                    color = CoralWarm,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                         formatRecordedByLabel(
                             artisan.recordedByName, artisan.recordedByRole, artisan.recordedByUid, artisan.userId, usersById
@@ -1638,7 +1786,7 @@ private fun ArtisanFormDialog(
     editingArtisan: Artisan?,
     isSubmitting: Boolean,
     onSave: (
-        photoUri: String?, artisanName: String, mobileNo: String, itsNo: String,
+        photoUri: String?, artisanName: String, mobileNo: String, dobMillis: Long?, itsNo: String,
         panNo: String, aadharNumber: String, accountHolderName: String, bankName: String, accountNo: String,
         branch: String, ifscCode: String, backupContactName: String, backupContactNumber: String,
         artisanEmail: String, active: Boolean
@@ -1648,6 +1796,7 @@ private fun ArtisanFormDialog(
     var photoUri by remember { mutableStateOf(editingArtisan?.photoUri) }
     var artisanName by remember { mutableStateOf(editingArtisan?.artisanName ?: "") }
     var mobileNo by remember { mutableStateOf(editingArtisan?.mobileNo ?: "") }
+    var dobMillis by remember { mutableStateOf(editingArtisan?.dobMillis) }
     var itsNo by remember { mutableStateOf(editingArtisan?.itsNo ?: "") }
     var panNo by remember { mutableStateOf(editingArtisan?.panNo ?: "") }
     var aadharNumber by remember { mutableStateOf(editingArtisan?.aadharNumber ?: "") }
@@ -1664,6 +1813,7 @@ private fun ArtisanFormDialog(
 
     val nameErr = if (showValidation) Validators.validateRequired(artisanName, "Artisan Name") else null
     val mobileErr = if (showValidation || mobileNo.isNotEmpty()) Validators.validateMobileNo(mobileNo, "Mobile No.") else null
+    val dobErr = BirthdayWishEngine.validateDobMillis(dobMillis)
     val itsErr = if (showValidation) Validators.validateRequired(itsNo, "ITS No.") else null
     val panErr = if (showValidation || panNo.isNotEmpty()) Validators.validatePanNo(panNo) else null
     val aadharErr = if (showValidation || aadharNumber.isNotEmpty()) Validators.validateAadharNo(aadharNumber) else null
@@ -1692,6 +1842,7 @@ private fun ArtisanFormDialog(
                     val valid = listOfNotNull(
                         Validators.validateRequired(artisanName, "Artisan Name"),
                         Validators.validateMobileNo(mobileNo, "Mobile No."),
+                        BirthdayWishEngine.validateDobMillis(dobMillis),
                         Validators.validateRequired(itsNo, "ITS No."),
                         Validators.validatePanNo(panNo),
                         Validators.validateAadharNo(aadharNumber),
@@ -1705,7 +1856,7 @@ private fun ArtisanFormDialog(
                     ).isEmpty()
                     if (valid) {
                         onSave(
-                            photoUri, artisanName.trim(), mobileNo.trim(), itsNo.trim(),
+                            photoUri, artisanName.trim(), mobileNo.trim(), dobMillis, itsNo.trim(),
                             panNo.trim().uppercase(), aadharNumber.trim(), accountHolderName.trim(), bankName.trim(),
                             accountNo.trim(), branch.trim(), ifscCode.trim().uppercase(),
                             backupName.trim(), backupNumber.trim(), artisanEmail.trim(), active
@@ -1752,6 +1903,15 @@ private fun ArtisanFormDialog(
                     ),
                     keyboardActions = nextAction,
                     inputModifier = Modifier.testTag("artisan_mobile_input")
+                )
+
+                OptionalDobPickerField(
+                    label = "Date of Birth (Optional)",
+                    selectedMillis = dobMillis,
+                    onDateSelected = { dobMillis = it },
+                    placeholder = "Select Date of Birth",
+                    errorMessage = dobErr,
+                    modifier = Modifier.testTag("artisan_dob_input")
                 )
 
                 CompactFormTextField(

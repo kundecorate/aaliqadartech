@@ -26,6 +26,9 @@ class ThemePreferences(private val context: Context) {
     private fun popupShownKey(artisanId: String) =
         stringPreferencesKey("artisan_popup_shown_${artisanId.ifBlank { "default" }}")
 
+    private fun birthdayPopupSeenKey(scopeKey: String) =
+        stringPreferencesKey("birthday_popup_seen_${scopeKey.ifBlank { "default" }}")
+
     val themeMode: Flow<ThemeMode> = context.applicationContext.dataStore.data.map { prefs ->
         val raw = prefs[themeKey]
         ThemeMode.entries.firstOrNull { it.name == raw } ?: ThemeMode.SYSTEM
@@ -104,5 +107,41 @@ class ThemePreferences(private val context: Context) {
             .mapNotNull { it.trim().toIntOrNull() }
             .filter { it in 0..2 }
             .toSet()
+    }
+
+    fun observeSeenBirthdayRecord(scopeKey: String): Flow<Pair<String, Set<String>>> =
+        context.applicationContext.dataStore.data.map { prefs ->
+            parseSeenBirthdayRecord(prefs[birthdayPopupSeenKey(scopeKey)])
+        }
+
+    suspend fun markBirthdayCelebrantsSeen(
+        scopeKey: String,
+        dateKey: String,
+        artisanIds: Collection<String>
+    ) {
+        val cleanIds = artisanIds.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanIds.isEmpty() || dateKey.isBlank()) return
+        val key = birthdayPopupSeenKey(scopeKey)
+        context.applicationContext.dataStore.edit { prefs ->
+            val (existingDate, existingIds) = parseSeenBirthdayRecord(prefs[key])
+            val merged = if (existingDate == dateKey) {
+                (existingIds + cleanIds).toSortedSet()
+            } else {
+                cleanIds.toSortedSet()
+            }
+            prefs[key] = "$dateKey:${merged.joinToString(",")}"
+        }
+    }
+
+    private fun parseSeenBirthdayRecord(raw: String?): Pair<String, Set<String>> {
+        if (raw.isNullOrBlank()) return "" to emptySet()
+        val parts = raw.split(":", limit = 2)
+        if (parts.size != 2) return "" to emptySet()
+        val dateKey = parts[0].trim()
+        val ids = parts[1].split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+        return dateKey to ids
     }
 }

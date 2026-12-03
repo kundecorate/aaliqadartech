@@ -292,6 +292,32 @@ test("Artisans: enforces PAN, IFSC, and 10-digit mobile regex + PII isolation", 
     })
   );
 
+  // Valid pre-1970 negative and post-1970 positive dobMillis succeed; future or non-int dobMillis fail
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_1").update({
+      dobMillis: -315619200000, // 1960-01-01T00:00:00Z
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_1").update({
+      dobMillis: 642729600000, // 1990-05-15T00:00:00Z
+      updatedAt: new Date(Date.now() - 1200),
+    })
+  );
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_1").update({
+      dobMillis: "1990-05-15",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_1").update({
+      dobMillis: Date.now() + 7 * 86400000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
   // Invalid PAN fails
   await assertFails(
     aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_bad_pan").set({
@@ -2287,4 +2313,101 @@ test("Admin Registry & Unregister Cleanup: bootstrapped admin can delete non-sel
   await assertSucceeds(founderDb.doc(`users/${targetUid}`).delete());
   await assertSucceeds(founderDb.doc(`activation_attempts/${targetUid}`).delete());
 });
+
+test("Artisan Birthdays Directory: Admin/Order Manager write PII-free entries; Child Artisans & Team read only; Dispatcher/Child/Outsider cannot write", async () => {
+  const now = new Date(Date.now() - 5000);
+  const adminUid = "bday_admin_uid";
+  const childUid = "bday_child_uid";
+  const dispatcherUid = "bday_disp_uid";
+  const outsiderUid = "bday_outsider_uid";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc("app_config/workspace").set({ ownerUid: adminUid, updatedAt: now });
+    await db.doc(`users/${adminUid}`).set({
+      userId: adminUid,
+      displayName: "Admin Lead",
+      email: "kundecorate@gmail.com",
+      role: "ADMIN",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.doc(`users/${dispatcherUid}`).set({
+      userId: dispatcherUid,
+      displayName: "Dispatcher User",
+      email: "disp@example.com",
+      role: "DISPATCHER",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.doc(`artisan_sessions/${childUid}`).set({
+      childUid,
+      motherUid: adminUid,
+      artisanId: "artisan_self",
+      artisanName: "Self Artisan",
+      linkCode: "CC123456",
+      childEmail: "child@example.com",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const adminDb = testEnv.authenticatedContext(adminUid, { email: "kundecorate@gmail.com", email_verified: true }).firestore();
+  const childDb = testEnv.authenticatedContext(childUid, { email: "child@example.com", email_verified: true }).firestore();
+  const dispatcherDb = testEnv.authenticatedContext(dispatcherUid, { email: "disp@example.com", email_verified: true }).firestore();
+  const outsiderDb = testEnv.authenticatedContext(outsiderUid, { email: "outsider@example.com", email_verified: true }).firestore();
+
+  // Admin can publish PII-free birthday entry
+  await assertSucceeds(
+    adminDb.doc(`users/${adminUid}/artisan_birthdays/artisan_other`).set({
+      userId: adminUid,
+      artisanId: "artisan_other",
+      artisanName: "Batul Bharmal",
+      dobMillis: 723254400000,
+      active: true,
+      updatedAt: now,
+    })
+  );
+
+  // Reject any attempt to store PII fields (mobileNo/panNo) in artisan_birthdays
+  await assertFails(
+    adminDb.doc(`users/${adminUid}/artisan_birthdays/artisan_pii`).set({
+      userId: adminUid,
+      artisanId: "artisan_pii",
+      artisanName: "Batul Bharmal",
+      dobMillis: 723254400000,
+      mobileNo: "9876543210",
+      active: true,
+      updatedAt: now,
+    })
+  );
+
+  // Active Child Artisan & Dispatcher CAN list/read artisan_birthdays (including collectionGroup)
+  const childSnap = await assertSucceeds(childDb.collectionGroup("artisan_birthdays").get());
+  if (childSnap.size !== 1) {
+    throw new Error(`Expected active Child Artisan to read 1 birthday entry, got ${childSnap.size}`);
+  }
+  await assertSucceeds(dispatcherDb.collection(`users/${adminUid}/artisan_birthdays`).get());
+
+  // Child Artisan, Dispatcher, and Outsider CANNOT create/update/delete artisan_birthdays
+  await assertFails(
+    childDb.doc(`users/${adminUid}/artisan_birthdays/artisan_other`).update({
+      artisanName: "Tampered",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    dispatcherDb.doc(`users/${adminUid}/artisan_birthdays/artisan_disp_add`).set({
+      userId: adminUid,
+      artisanId: "artisan_disp_add",
+      artisanName: "Unauthorized",
+      active: true,
+      updatedAt: now,
+    })
+  );
+  await assertFails(outsiderDb.collectionGroup("artisan_birthdays").get());
+  await assertFails(outsiderDb.doc(`users/${adminUid}/artisan_birthdays/artisan_other`).get());
+});
+
 

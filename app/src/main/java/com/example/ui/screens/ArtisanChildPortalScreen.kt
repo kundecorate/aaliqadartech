@@ -66,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,6 +115,7 @@ import com.example.ui.components.ActiveDispatchRemindersCard
 import com.example.ui.components.AppFormDialog
 import com.example.ui.components.BrandAttributionTagline
 import com.example.ui.components.CompactFormTextField
+import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ReadOnlyDispatchCalendarCard
@@ -121,8 +123,13 @@ import com.example.ui.components.bringIntoViewOnIme
 import com.example.ui.components.rememberSyncedPhotoModel
 import com.example.ui.theme.CoralWarm
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.model.BirthdayWishEngine
+import com.example.ui.components.BirthdayWishDialog
+import com.example.ui.components.ChildBirthdayBanner
+import com.example.ui.components.OtherUsersBirthdayBanner
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
+import kotlinx.coroutines.delay
 
 private enum class ChildDashboardSection(val label: String) {
     ALL("Overview"),
@@ -137,6 +144,8 @@ fun ArtisanChildPortalScreen(
     artisanId: String,
     artisanName: String,
     artisanProfile: Artisan?,
+    adminName: String = "Admin",
+    fellowBirthdayArtisans: List<Artisan> = emptyList(),
     linkCode: String,
     isPreviewMode: Boolean,
     isOnline: Boolean,
@@ -208,6 +217,27 @@ fun ArtisanChildPortalScreen(
     var selectedSection by remember { mutableStateOf(ChildDashboardSection.ALL) }
     var collectTarget by remember { mutableStateOf<AssignmentFinancialStatus?>(null) }
     var progressTarget by remember { mutableStateOf<ArtisanAssignment?>(null) }
+    var wishTargetArtisan by remember { mutableStateOf<Artisan?>(null) }
+    var showUnpairConfirm by remember { mutableStateOf(false) }
+
+    var currentDayKey by remember { mutableStateOf(DispatchCalendarEngine.formatLocalDateKey()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val latest = DispatchCalendarEngine.formatLocalDateKey()
+            if (latest != currentDayKey) currentDayKey = latest
+            delay(30_000L)
+        }
+    }
+
+    val isOwnBirthdayToday = remember(artisanProfile, currentDayKey) {
+        artisanProfile != null && BirthdayWishEngine.isBirthdayToday(artisanProfile.dobMillis)
+    }
+    val otherBirthdayArtisansToday = remember(fellowBirthdayArtisans, artisanId, currentDayKey) {
+        BirthdayWishEngine.otherBirthdayArtisansToday(
+            artisans = fellowBirthdayArtisans,
+            excludeArtisanId = artisanId
+        )
+    }
 
     val displayName = artisanProfile?.artisanName?.ifBlank { null } ?: artisanName.ifBlank { "Artisan" }
 
@@ -291,34 +321,38 @@ fun ArtisanChildPortalScreen(
                                     }
                                 }
 
-                                if (isPreviewMode) {
-                                    Surface(
-                                        onClick = onDisconnectOrExitPreview,
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = Color.Black.copy(alpha = 0.55f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                                        modifier = Modifier
-                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag("child_exit_button")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.LinkOff,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Text(
-                                                text = "Exit Preview",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = Color.White
-                                            )
+                                Surface(
+                                    onClick = {
+                                        if (isPreviewMode) {
+                                            onDisconnectOrExitPreview()
+                                        } else {
+                                            showUnpairConfirm = true
                                         }
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.Black.copy(alpha = 0.55f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("child_exit_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.LinkOff,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (isPreviewMode) "Exit Preview" else "Unpair",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        )
                                     }
                                 }
                             }
@@ -458,6 +492,26 @@ fun ArtisanChildPortalScreen(
                             }
                         }
                     }
+                }
+            }
+
+            val birthdayArtisan = artisanProfile
+            if (isOwnBirthdayToday && birthdayArtisan != null) {
+                item(key = "child_birthday_banner") {
+                    ChildBirthdayBanner(
+                        artisan = birthdayArtisan,
+                        adminName = adminName
+                    )
+                }
+            }
+
+            if (otherBirthdayArtisansToday.isNotEmpty()) {
+                item(key = "child_other_users_birthday_banner") {
+                    OtherUsersBirthdayBanner(
+                        birthdayArtisans = otherBirthdayArtisansToday,
+                        adminName = adminName,
+                        onOpenWishDialog = { wishTargetArtisan = it }
+                    )
                 }
             }
 
@@ -704,6 +758,28 @@ fun ArtisanChildPortalScreen(
                 }
             },
             onDismiss = { progressTarget = null }
+        )
+    }
+
+    if (showUnpairConfirm) {
+        ConfirmationDialog(
+            title = "Unpair Device",
+            message = "Unpair this device from $displayName's Artisan Dashboard? You can re-link later using an active Artisan link code.",
+            confirmLabel = "Unpair",
+            isDestructive = true,
+            onConfirm = {
+                showUnpairConfirm = false
+                onDisconnectOrExitPreview()
+            },
+            onDismiss = { showUnpairConfirm = false }
+        )
+    }
+
+    wishTargetArtisan?.let { target ->
+        BirthdayWishDialog(
+            artisan = target,
+            adminName = adminName,
+            onDismiss = { wishTargetArtisan = null }
         )
     }
 }

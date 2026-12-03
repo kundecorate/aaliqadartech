@@ -196,6 +196,7 @@ service cloud.firestore {
         (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 500)) &&
         data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 100 &&
         data.mobileNo is string && data.mobileNo.matches('^[0-9]{10}$') &&
+        (!('dobMillis' in data) || data.dobMillis == null || (data.dobMillis is int && data.dobMillis >= -2208988800000 && data.dobMillis <= request.time.toMillis() + 86400000)) &&
         data.itsNo is string && data.itsNo.size() >= 1 && data.itsNo.size() <= 40 &&
         data.panNo is string && data.panNo.matches('^[A-Z]{5}[0-9]{4}[A-Z]$') &&
         (!('aadharNumber' in data) || (data.aadharNumber is string && data.aadharNumber.matches('^[0-9]{12}$'))) &&
@@ -211,6 +212,15 @@ service cloud.firestore {
         (!('active' in data) || data.active is bool) &&
         isValidAuditMetadata(data) &&
         isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidArtisanBirthdayEntry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.artisanId is string && data.artisanId.size() >= 1 && data.artisanId.size() <= 128 &&
+        data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 100 &&
+        (!('dobMillis' in data) || data.dobMillis == null || (data.dobMillis is int && data.dobMillis >= -2208988800000 && data.dobMillis <= request.time.toMillis() + 86400000)) &&
+        (!('active' in data) || data.active is bool) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -397,6 +407,9 @@ service cloud.firestore {
     }
     match /{path=**}/artisans/{artisanId} {
       allow get, list: if isAdmin();
+    }
+    match /{path=**}/artisan_birthdays/{artisanId} {
+      allow get, list: if isAdmin() || isMotherTeamMember() || isActiveChildDevice();
     }
     match /{path=**}/orders/{orderId} {
       allow get, list: if isAdmin();
@@ -709,15 +722,32 @@ service cloud.firestore {
           (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
           incoming().userId == userId &&
           incoming().keys().hasAll(['userId', 'artisanName', 'mobileNo', 'itsNo', 'panNo', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'photoUri', 'artisanName', 'mobileNo', 'itsNo', 'panNo', 'aadharNumber', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'photoUri', 'artisanName', 'mobileNo', 'dobMillis', 'itsNo', 'panNo', 'aadharNumber', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
           isValidArtisan(incoming());
         allow update: if isValidId(userId) && isValidId(artisanId) &&
           isValidArtisan(incoming()) &&
           (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['photoUri', 'artisanName', 'mobileNo', 'itsNo', 'panNo', 'aadharNumber', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['photoUri', 'artisanName', 'mobileNo', 'dobMillis', 'itsNo', 'panNo', 'aadharNumber', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(artisanId) && (isOwner(userId) || isAdmin());
+      }
+
+      // --- Privacy-Safe Artisan Birthday Directory (No PII; readable by Team & Paired Child Devices) ---
+      match /artisan_birthdays/{artisanId} {
+        allow get: if isValidId(userId) && isValidId(artisanId) &&
+          (isTeamWorkspaceAccess(userId) || hasChildSession(userId) || isActiveChildDevice());
+        allow list: if isValidId(userId) &&
+          (isTeamWorkspaceAccess(userId) || hasChildSession(userId) || isActiveChildDevice());
+        allow create, update: if isValidId(userId) && isValidId(artisanId) &&
+          (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
+          incoming().userId == userId &&
+          incoming().artisanId == artisanId &&
+          incoming().keys().hasAll(['userId', 'artisanId', 'artisanName', 'active', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'artisanId', 'artisanName', 'dobMillis', 'active', 'updatedAt']) &&
+          isValidArtisanBirthdayEntry(incoming());
+        allow delete: if isValidId(userId) && isValidId(artisanId) &&
+          (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId)));
       }
 
       // --- Orders (Admin & Order Manager can edit/delete non-dispatched orders; Admin-only for Dispatched overrides) ---

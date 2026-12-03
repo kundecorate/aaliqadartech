@@ -8,6 +8,7 @@ import com.example.model.Artisan
 import com.example.model.ArtisanAssignment
 import com.example.model.ArtisanPaymentCollection
 import com.example.model.ArtisanScheduleConfig
+import com.example.model.BirthdayWishEngine
 import com.example.model.DispatchCalendarEngine
 import com.example.model.DispatchLineItem
 import com.example.model.DispatchReminder
@@ -98,8 +99,8 @@ interface ManufacturingRepository {
 
     suspend fun ensureBootstrappedAdminProfile(user: FirebaseUser): Result<Unit>
     suspend fun unregisterTargetRecords(
-        emails: Set<String> = setOf("batullokhandwala89@gmail.com", "batullokhadwala89@gmail.com"),
-        linkCodes: Set<String> = setOf("CCBATUL89")
+        emails: Set<String> = emptySet(),
+        linkCodes: Set<String> = emptySet()
     ): Result<Unit>
     suspend fun unregisterTeamMember(targetUid: String): Result<Unit>
     suspend fun generateRoleActivationCode(
@@ -185,11 +186,13 @@ interface ManufacturingRepository {
         backupContactName: String,
         backupContactNumber: String,
         artisanEmail: String = "",
+        dobMillis: Long? = null,
         active: Boolean = true,
         ownerUid: String = ""
     ): Result<Unit>
     suspend fun setArtisanActive(artisanId: String, active: Boolean, ownerUid: String = ""): Result<Unit>
     suspend fun deleteArtisan(artisanId: String, ownerUid: String = ""): Result<Unit>
+    suspend fun syncArtisanBirthdays(artisans: List<Artisan>): Result<Unit>
 
     suspend fun getOrder(orderId: String): Result<ToyOrder?>
     suspend fun createOrder(
@@ -272,11 +275,8 @@ class CrochetCraftRepository(
 
     companion object {
         private const val ADMIN_EMAIL = "kundecorate@gmail.com"
-        private val DEFAULT_UNREGISTER_EMAILS = setOf(
-            "batullokhandwala89@gmail.com",
-            "batullokhadwala89@gmail.com"
-        )
-        private val DEFAULT_UNREGISTER_LINK_CODES = setOf("CCBATUL89")
+        private val DEFAULT_UNREGISTER_EMAILS = emptySet<String>()
+        private val DEFAULT_UNREGISTER_LINK_CODES = emptySet<String>()
 
         fun createConfiguredFirestore(appContext: Context): FirebaseFirestore {
             val dbId = appContext.getString(R.string.firestore_database_id)
@@ -373,6 +373,7 @@ class CrochetCraftRepository(
     private fun materialsCol(uid: String) = userDoc(uid).collection("materials")
     private fun toysCol(uid: String) = userDoc(uid).collection("toys")
     private fun artisansCol(uid: String) = userDoc(uid).collection("artisans")
+    private fun artisanBirthdaysCol(uid: String) = userDoc(uid).collection("artisan_birthdays")
     private fun ordersCol(uid: String) = userDoc(uid).collection("orders")
     private fun assignmentsCol(uid: String) = userDoc(uid).collection("assignments")
     private fun artisanCollectionsCol(uid: String) = userDoc(uid).collection("artisan_collections")
@@ -712,11 +713,6 @@ class CrochetCraftRepository(
             val effectiveIsAdmin = isFounderAdmin || snap.getString("role") == UserRole.ADMIN.name
             if (effectiveIsAdmin) {
                 ensureWorkspacePointerIfMissing(uid, user.email.orEmpty())
-                unregisterTargetRecordsInternal(
-                    actorUid = uid,
-                    emails = DEFAULT_UNREGISTER_EMAILS,
-                    linkCodes = DEFAULT_UNREGISTER_LINK_CODES
-                )
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1793,6 +1789,7 @@ class CrochetCraftRepository(
             backupContactName = artisan.backupContactName,
             backupContactNumber = artisan.backupContactNumber,
             artisanEmail = artisan.artisanEmail,
+            dobMillis = artisan.dobMillis,
             active = artisan.active,
             ownerUid = artisan.userId
         )
@@ -1813,6 +1810,7 @@ class CrochetCraftRepository(
         backupContactName: String,
         backupContactNumber: String,
         artisanEmail: String,
+        dobMillis: Long?,
         active: Boolean,
         ownerUid: String
     ): Result<Unit> {
@@ -1824,6 +1822,8 @@ class CrochetCraftRepository(
             val cleanAadhar = aadharNumber.trim()
             val cleanIfsc = ifscCode.trim().uppercase()
             val cleanEmail = artisanEmail.trim().take(150)
+            val dobError = BirthdayWishEngine.validateDobMillis(dobMillis)
+            require(dobError == null) { dobError ?: "Invalid date of birth" }
             require(artisanName.trim().isNotEmpty()) { "Artisan name is required" }
             require(mobileNo.trim().matches(Regex("^[0-9]{10}$"))) { "Invalid mobile number" }
             require(itsNo.trim().isNotEmpty()) { "ITS No. is required" }
@@ -1846,6 +1846,7 @@ class CrochetCraftRepository(
                     "photoUri" to cleanPhoto,
                     "artisanName" to artisanName.trim(),
                     "mobileNo" to mobileNo.trim(),
+                    "dobMillis" to dobMillis,
                     "itsNo" to itsNo.trim(),
                     "panNo" to cleanPan,
                     "aadharNumber" to cleanAadhar,
@@ -1865,6 +1866,13 @@ class CrochetCraftRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
                 ref.set(payload).await()
+                syncSingleArtisanBirthday(
+                    ownerUid = workspaceUid,
+                    artisanId = ref.id,
+                    artisanName = artisanName.trim(),
+                    dobMillis = dobMillis,
+                    active = active
+                )
             } else {
                 val targetUid = resolveWorkspaceUid(ownerUid)
                 val ref = artisansCol(targetUid).document(editingId)
@@ -1884,12 +1892,20 @@ class CrochetCraftRepository(
                     "backupContactNumber" to backupContactNumber.trim(),
                     "artisanEmail" to cleanEmail,
                     "active" to active,
+                    "dobMillis" to (dobMillis ?: FieldValue.delete()),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (cleanPhoto != null) {
                     updateMap["photoUri"] = cleanPhoto
                 }
                 ref.update(updateMap).await()
+                syncSingleArtisanBirthday(
+                    ownerUid = targetUid,
+                    artisanId = editingId,
+                    artisanName = artisanName.trim(),
+                    dobMillis = dobMillis,
+                    active = active
+                )
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1912,6 +1928,17 @@ class CrochetCraftRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            runCatching {
+                val birthdayRef = artisanBirthdaysCol(targetUid).document(artisanId)
+                if (birthdayRef.get().await().exists()) {
+                    birthdayRef.update(
+                        mapOf(
+                            "active" to active,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1928,12 +1955,107 @@ class CrochetCraftRepository(
             val ref = artisansCol(targetUid).document(artisanId)
             path = ref.path
             ref.delete().await()
+            runCatching {
+                artisanBirthdaysCol(targetUid).document(artisanId).delete().await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
+        }
+    }
+
+    override suspend fun syncArtisanBirthdays(artisans: List<Artisan>): Result<Unit> {
+        return try {
+            val actorUid = requireUserId()
+            val withDob = artisans.filter { it.id.isNotBlank() && it.dobMillis != null }
+            if (withDob.isEmpty()) return Result.success(Unit)
+            val existingByOwnerAndId = mutableMapOf<String, Long?>()
+            val workspaceUid = resolveWorkspaceUid()
+            val owners = (withDob.mapNotNull { it.userId.takeIf(String::isNotBlank) } + workspaceUid).distinct()
+            for (owner in owners) {
+                runCatching {
+                    artisanBirthdaysCol(owner).get().await().documents.forEach { doc ->
+                        existingByOwnerAndId["$owner/${doc.id}"] = doc.getLong("dobMillis")
+                    }
+                }
+            }
+            for (chunk in withDob.chunked(200)) {
+                val batch = db.batch()
+                var writes = 0
+                for (artisan in chunk) {
+                    val targetOwner = artisan.userId.ifBlank { workspaceUid }
+                    val key = "$targetOwner/${artisan.id}"
+                    if (!existingByOwnerAndId.containsKey(key) || existingByOwnerAndId[key] != artisan.dobMillis) {
+                        val payload = buildArtisanBirthdayPayload(
+                            ownerUid = targetOwner,
+                            artisanId = artisan.id,
+                            artisanName = artisan.artisanName,
+                            dobMillis = artisan.dobMillis,
+                            active = artisan.active
+                        )
+                        batch.set(artisanBirthdaysCol(targetOwner).document(artisan.id), payload)
+                        writes++
+                    }
+                }
+                if (writes > 0) {
+                    batch.commit().await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun buildArtisanBirthdayPayload(
+        ownerUid: String,
+        artisanId: String,
+        artisanName: String,
+        dobMillis: Long?,
+        active: Boolean
+    ): Map<String, Any> {
+        val cleanName = artisanName.trim().take(100).ifBlank { "Artisan" }
+        val map = mutableMapOf<String, Any>(
+            "userId" to ownerUid,
+            "artisanId" to artisanId,
+            "artisanName" to cleanName,
+            "active" to active,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (dobMillis != null) {
+            map["dobMillis"] = dobMillis
+        }
+        return map
+    }
+
+    private suspend fun syncSingleArtisanBirthday(
+        ownerUid: String,
+        artisanId: String,
+        artisanName: String,
+        dobMillis: Long?,
+        active: Boolean
+    ) {
+        if (artisanId.isBlank()) return
+        runCatching {
+            val birthdayRef = artisanBirthdaysCol(ownerUid).document(artisanId)
+            if (dobMillis != null) {
+                birthdayRef.set(
+                    buildArtisanBirthdayPayload(
+                        ownerUid = ownerUid,
+                        artisanId = artisanId,
+                        artisanName = artisanName,
+                        dobMillis = dobMillis,
+                        active = active
+                    )
+                ).await()
+            } else if (birthdayRef.get().await().exists()) {
+                birthdayRef.delete().await()
+            }
         }
     }
 

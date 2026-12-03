@@ -250,6 +250,7 @@ data class Artisan(
     val photoUri: String? = null,
     val artisanName: String = "",
     val mobileNo: String = "",
+    val dobMillis: Long? = null,
     val itsNo: String = "",
     val panNo: String = "",
     val aadharNumber: String = "",
@@ -269,6 +270,28 @@ data class Artisan(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class ArtisanBirthdayEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val artisanId: String = "",
+    val artisanName: String = "",
+    val dobMillis: Long? = null,
+    val active: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val asCelebrationArtisan: Artisan
+        get() = Artisan(
+            id = artisanId.ifBlank { id },
+            userId = userId,
+            artisanName = artisanName,
+            dobMillis = dobMillis,
+            active = active
+        )
+}
 
 @Keep
 @IgnoreExtraProperties

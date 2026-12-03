@@ -140,6 +140,7 @@ object BackupPayloadMapper {
         item.photoUri?.trim()?.takeIf { it.isNotEmpty() }?.take(500)?.let { put("photoUri", it) }
         put("artisanName", item.artisanName.trim().take(100))
         put("mobileNo", item.mobileNo.trim())
+        item.dobMillis?.let { put("dobMillis", it) }
         put("itsNo", item.itsNo.trim().take(40))
         put("panNo", item.panNo.trim().uppercase())
         val aadhar = item.aadharNumber.trim()
@@ -168,6 +169,7 @@ object BackupPayloadMapper {
         item.photoUri?.trim()?.takeIf { it.isNotEmpty() }?.take(500)?.let { put("photoUri", it) }
         put("artisanName", item.artisanName.trim().take(100))
         put("mobileNo", item.mobileNo.trim())
+        item.dobMillis?.let { put("dobMillis", it) }
         put("itsNo", item.itsNo.trim().take(40))
         put("panNo", item.panNo.trim().uppercase())
         val aadhar = item.aadharNumber.trim()

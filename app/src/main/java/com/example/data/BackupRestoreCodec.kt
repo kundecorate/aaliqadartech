@@ -195,6 +195,7 @@ object BackupRestoreCodec {
                         "photoUri" to a.photoUri,
                         "artisanName" to a.artisanName,
                         "mobileNo" to a.mobileNo,
+                        "dobMillis" to a.dobMillis,
                         "itsNo" to a.itsNo,
                         "panNo" to a.panNo,
                         "aadharNumber" to a.aadharNumber,
@@ -511,6 +512,9 @@ object BackupRestoreCodec {
             require(a.artisanName.trim().length in 1..100) { "Artisan #$idx has invalid artisanName." }
             require((a.photoUri?.length ?: 0) <= 500) { "Artisan #$idx photoUri exceeds 500 chars." }
             require(MOBILE_REGEX.matches(a.mobileNo.trim())) { "Artisan #$idx has invalid mobileNo." }
+            require(com.example.model.BirthdayWishEngine.validateDobMillis(a.dobMillis) == null) {
+                "Artisan #$idx has invalid dobMillis."
+            }
             require(a.itsNo.trim().length in 1..40) { "Artisan #$idx has invalid itsNo." }
             require(PAN_REGEX.matches(a.panNo.trim())) { "Artisan #$idx has invalid panNo." }
             require(a.aadharNumber.isBlank() || AADHAR_REGEX.matches(a.aadharNumber.trim())) {
@@ -743,6 +747,7 @@ object BackupRestoreCodec {
                 photoUri = m.optNullableString("photoUri")?.trim()?.takeIf { it.isNotEmpty() },
                 artisanName = m.reqString("artisanName").trim(),
                 mobileNo = m.reqString("mobileNo").trim(),
+                dobMillis = m.optNullableLong("dobMillis"),
                 itsNo = m.reqString("itsNo").trim(),
                 panNo = m.reqString("panNo").trim().uppercase(),
                 aadharNumber = m.optString("aadharNumber", "").trim(),
@@ -976,6 +981,17 @@ object BackupRestoreCodec {
             is Double -> value.toLong()
             is Float -> value.toLong()
             else -> default
+        }
+    }
+
+    private fun Map<String, Any?>.optNullableLong(key: String): Long? {
+        val value = this[key] ?: return null
+        return when (value) {
+            is Long -> value
+            is Int -> value.toLong()
+            is Double -> value.toLong()
+            is Float -> value.toLong()
+            else -> throw IllegalArgumentException("Field '$key' must be an integer or null.")
         }
     }
 

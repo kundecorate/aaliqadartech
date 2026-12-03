@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.R
 import com.example.model.Artisan
 import com.example.model.ArtisanAssignment
+import com.example.model.ArtisanBirthdayEntry
 import com.example.model.ArtisanChildSession
 import com.example.model.ArtisanLinkCode
 import com.example.model.ArtisanPaymentCollection
@@ -47,6 +48,7 @@ class ChildSyncRepository(
     private fun userDoc(uid: String) = db.collection("users").document(uid)
     private fun toysCol(motherUid: String) = userDoc(motherUid).collection("toys")
     private fun artisansCol(motherUid: String) = userDoc(motherUid).collection("artisans")
+    private fun artisanBirthdaysCol(motherUid: String) = userDoc(motherUid).collection("artisan_birthdays")
     private fun assignmentsCol(motherUid: String) = userDoc(motherUid).collection("assignments")
     private fun collectionsCol(motherUid: String) = userDoc(motherUid).collection("artisan_collections")
     private fun progressCol(motherUid: String) = userDoc(motherUid).collection("artisan_progress_events")
@@ -154,6 +156,18 @@ class ChildSyncRepository(
             path = "toys(collectionGroup)",
             query = db.collectionGroup("toys")
         ) { list -> list.sortedBy { it.toyName.lowercase() } }
+
+    fun observeTeamArtisanBirthdays(motherUid: String): Flow<List<ArtisanBirthdayEntry>> =
+        observeQuery(
+            path = "users/$motherUid/artisan_birthdays",
+            query = artisanBirthdaysCol(motherUid)
+        ) { list -> list.sortedBy { it.artisanName.lowercase(Locale.US) } }
+
+    fun observeAllTeamArtisanBirthdays(): Flow<List<ArtisanBirthdayEntry>> =
+        observeQuery(
+            path = "artisan_birthdays(collectionGroup)",
+            query = db.collectionGroup("artisan_birthdays")
+        ) { list -> list.sortedBy { it.artisanName.lowercase(Locale.US) } }
 
     fun observeChildAssignments(motherUid: String, artisanId: String): Flow<List<ArtisanAssignment>> =
         observeQuery(
