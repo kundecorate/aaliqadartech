@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
@@ -88,8 +89,10 @@ import com.example.model.Toy
 import com.example.model.ToyOrder
 import com.example.model.UserProfile
 import com.example.model.UserRole
+import com.example.model.currentLocalDaytimeGreeting
 import com.example.model.formatDate
 import com.example.model.formatInr
+import com.example.model.MisriCalendarEngine
 import com.example.ui.components.AppFormDialog
 import com.example.ui.components.BirthdayCelebrationBanner
 import com.example.ui.components.BirthdayWishDialog
@@ -97,9 +100,13 @@ import com.example.ui.components.CompactFormTextField
 import com.example.ui.components.OtherUsersBirthdayBanner
 import com.example.ui.components.bringIntoViewOnIme
 import com.example.ui.components.formatRecordedByLabel
+import com.example.ui.theme.CoralWarm
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 enum class AppTab(val label: String) {
@@ -154,10 +161,13 @@ fun DashboardScreen(
     var quickActionsExpanded by rememberSaveable { mutableStateOf(false) }
 
     var currentDayKey by remember { mutableStateOf(DispatchCalendarEngine.formatLocalDateKey()) }
+    var daytimeGreeting by remember { mutableStateOf(currentLocalDaytimeGreeting()) }
     LaunchedEffect(Unit) {
         while (true) {
             val latest = DispatchCalendarEngine.formatLocalDateKey()
             if (latest != currentDayKey) currentDayKey = latest
+            val latestGreeting = currentLocalDaytimeGreeting()
+            if (latestGreeting != daytimeGreeting) daytimeGreeting = latestGreeting
             delay(30_000L)
         }
     }
@@ -221,8 +231,9 @@ fun DashboardScreen(
                                 .padding(16.dp)
                         ) {
                             Text(
-                                text = "Namaste, ${userProfile?.displayName?.ifBlank { "Studio Lead" } ?: "Studio Lead"}",
+                                text = "$daytimeGreeting, ${userProfile?.displayName?.ifBlank { "Studio Lead" } ?: "Studio Lead"}",
                                 style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                             Text(
@@ -233,6 +244,10 @@ fun DashboardScreen(
                         }
                     }
                 }
+            }
+
+            item(key = "dashboard_fatimi_date_chip") {
+                FatimiDateDisplayChip()
             }
 
             if (effectiveRole == UserRole.ADMIN) {
@@ -934,4 +949,101 @@ private data class DashboardQuickAction(
     val tab: AppTab,
     val tag: String
 )
+
+@Composable
+fun FatimiDateDisplayChip(
+    modifier: Modifier = Modifier
+) {
+    val todayMillis = remember { System.currentTimeMillis() }
+    val todayMisri = remember(todayMillis) { MisriCalendarEngine.toMisriDate(todayMillis) }
+    val todayMiqaats = remember(todayMisri) { MisriCalendarEngine.getMiqaatsForDate(todayMisri) }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.2.dp, CoralWarm.copy(alpha = 0.45f)),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 2.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("dashboard_fatimi_date_chip")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            CoralWarm.copy(alpha = 0.15f),
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.18f),
+                            MaterialTheme.colorScheme.surface
+                        )
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 9.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(CoralWarm.copy(alpha = 0.20f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = "Fatimi Calendar",
+                            tint = CoralWarm,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    Text(
+                        text = todayMisri.formatted,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("dashboard_misri_date_text")
+                    )
+                    if (todayMiqaats.isNotEmpty()) {
+                        Text(
+                            text = "• ${todayMiqaats.first().title}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CoralWarm,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = CoralWarm.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, CoralWarm.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = "Fatimi Date",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = CoralWarm,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+
 

@@ -57,6 +57,8 @@ import com.example.security.ActivationCodeRoute
 import com.example.security.ActivationLockoutSnapshot
 import com.example.security.ActivationRateLimiter
 import com.example.security.AdminIssuedCodeCache
+import com.example.notifications.SubmissionNotificationHelper
+import com.example.notifications.SubmissionNotificationTracker
 import com.example.security.PinActionResult
 import com.example.security.PinSecurityCoordinator
 import com.example.security.PinSecurityState
@@ -76,6 +78,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -131,6 +134,9 @@ class MainViewModel(
         const val STOP_TIMEOUT_MILLIS = 5000L
     }
 
+    private val submissionNotificationTracker = SubmissionNotificationTracker()
+    private val submissionNotificationHelper = appContext?.let { SubmissionNotificationHelper(it) }
+
     val pinSecurityState: StateFlow<PinSecurityState> = pinSecurityCoordinator.state
     val activationLockoutState: StateFlow<ActivationLockoutSnapshot> = activationRateLimiter.state
 
@@ -185,8 +191,24 @@ class MainViewModel(
         }
     }
 
+    private fun <T> Flow<T>.retryOnTransientFirestoreError(maxRetries: Int = 3): Flow<T> =
+        this.retryWhen { error, attempt ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            val isTransient = firestoreError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                firestoreError?.code == FirebaseFirestoreException.Code.UNAVAILABLE
+            if (isTransient && attempt < maxRetries && currentFirebaseUserOrNull() != null) {
+                delay(350L * (attempt + 1))
+                true
+            } else {
+                false
+            }
+        }
+
     private fun <T> Flow<T>.toUiStateFlow(label: String): StateFlow<UiState<T>> =
-        this.map<T, UiState<T>> { UiState.Success(it) }
+        this.retryOnTransientFirestoreError()
+            .map<T, UiState<T>> { UiState.Success(it) }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
@@ -221,19 +243,24 @@ class MainViewModel(
         childSyncRepository.observeActiveChildSession(currentUserId)
             .toUiStateFlow("child_session")
 
-    val activeChildSession: StateFlow<ArtisanChildSession?> = activeChildSessionState
-        .map { (it as? UiState.Success)?.data }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+    val activeChildSession: StateFlow<ArtisanChildSession?> = combine(
+        activeChildSessionState,
+        _isActivatingCode
+    ) { childUi, activating ->
+        if (activating) null else (childUi as? UiState.Success)?.data
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
 
     val activationSessionState: StateFlow<ActivationSessionState> = combine(
         userProfileState,
         activeChildSessionState,
         _bootstrapComplete,
-        _bootstrapError
-    ) { profileUi, childUi, bootstrapped, bootErr ->
+        _bootstrapError,
+        _isActivatingCode
+    ) { profileUi, childUi, bootstrapped, bootErr, activating ->
         val childSession = (childUi as? UiState.Success)?.data
         val profile = (profileUi as? UiState.Success)?.data
         when {
+            activating -> ActivationSessionState.Unactivated(null)
             !bootstrapped && isBootstrappedAdmin -> ActivationSessionState.Loading
             childUi is UiState.Loading || profileUi is UiState.Loading -> ActivationSessionState.Loading
             childSession != null -> ActivationSessionState.ActivatedArtisan(childSession)
@@ -244,25 +271,39 @@ class MainViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ActivationSessionState.Loading)
 
-    val workspaceOwnerUid: StateFlow<String> = userProfileState
-        .flatMapLatest { profileUi ->
+    private val resolvedWorkspaceOwnerUid: Flow<String?> = combine(
+        userProfileState,
+        _isActivatingCode
+    ) { profileUi, activating ->
+        profileUi to activating
+    }.flatMapLatest { (profileUi, activating) ->
+        if (activating) {
+            flowOf(null)
+        } else {
             val profile = (profileUi as? UiState.Success)?.data
             if (isBootstrappedAdmin || profile != null) {
                 repository.observeWorkspaceOwnerUid(currentUserId)
+                    .map<String, String?> { it }
                     .catch { emit(currentUserId) }
             } else {
-                flowOf(currentUserId)
+                flowOf(null)
             }
         }
+    }
+
+    val workspaceOwnerUid: StateFlow<String> = resolvedWorkspaceOwnerUid
+        .map { it?.takeIf { uid -> uid.isNotBlank() } ?: currentUserId }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), currentUserId)
 
     private val motherAccessMode: Flow<MotherAccessMode> = combine(
         userProfileState,
         activeChildSessionState,
-        workspaceOwnerUid
-    ) { profileUi, childUi, workspaceUid ->
+        resolvedWorkspaceOwnerUid,
+        _isActivatingCode
+    ) { profileUi, childUi, workspaceUid, activating ->
         val childSession = (childUi as? UiState.Success)?.data
         when {
+            activating -> MotherAccessMode.WaitingForProfile
             childUi is UiState.Loading -> MotherAccessMode.WaitingForProfile
             childSession != null -> MotherAccessMode.ChildDevice
             isBootstrappedAdmin -> MotherAccessMode.AdminOrgWide
@@ -272,7 +313,8 @@ class MainViewModel(
                 when {
                     profile == null -> MotherAccessMode.WaitingForProfile
                     profile.roleEnum == UserRole.ADMIN -> MotherAccessMode.AdminOrgWide
-                    else -> MotherAccessMode.TeamWorkspace(workspaceUid.ifBlank { currentUserId })
+                    workspaceUid.isNullOrBlank() -> MotherAccessMode.WaitingForProfile
+                    else -> MotherAccessMode.TeamWorkspace(workspaceUid)
                 }
             }
             else -> MotherAccessMode.WaitingForProfile
@@ -335,6 +377,7 @@ class MainViewModel(
         .flatMapLatest { session ->
             if (session == null) flowOf(null)
             else childSyncRepository.observeChildArtisanProfile(session.motherUid, session.artisanId)
+                .retryOnTransientFirestoreError()
                 .catch { emit(null) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
@@ -343,6 +386,7 @@ class MainViewModel(
         .flatMapLatest { session ->
             if (session == null) flowOf(emptyList())
             else childSyncRepository.observeAllChildToys()
+                .retryOnTransientFirestoreError()
                 .catch {
                     emitAllFallbackChildToys(session.motherUid)
                 }
@@ -351,6 +395,7 @@ class MainViewModel(
 
     private suspend fun kotlinx.coroutines.flow.FlowCollector<List<Toy>>.emitAllFallbackChildToys(motherUid: String) {
         childSyncRepository.observeChildToys(motherUid)
+            .retryOnTransientFirestoreError()
             .catch { emit(emptyList()) }
             .collect { emit(it) }
     }
@@ -360,6 +405,7 @@ class MainViewModel(
             if (session == null) flowOf(emptyList())
             else childSyncRepository.observeAllTeamArtisanBirthdays()
                 .map { list -> list.map { it.asCelebrationArtisan } }
+                .retryOnTransientFirestoreError()
                 .catch {
                     emitAllFallbackTeamBirthdays(session.motherUid)
                 }
@@ -369,6 +415,7 @@ class MainViewModel(
     private suspend fun kotlinx.coroutines.flow.FlowCollector<List<Artisan>>.emitAllFallbackTeamBirthdays(motherUid: String) {
         childSyncRepository.observeTeamArtisanBirthdays(motherUid)
             .map { list -> list.map { it.asCelebrationArtisan } }
+            .retryOnTransientFirestoreError()
             .catch { emit(emptyList()) }
             .collect { emit(it) }
     }
@@ -377,6 +424,7 @@ class MainViewModel(
         .flatMapLatest { session ->
             if (session == null) flowOf(emptyList())
             else childSyncRepository.observeChildAssignments(session.motherUid, session.artisanId)
+                .retryOnTransientFirestoreError()
                 .catch { emit(emptyList()) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
@@ -385,6 +433,7 @@ class MainViewModel(
         .flatMapLatest { session ->
             if (session == null) flowOf(emptyList())
             else childSyncRepository.observeChildCollections(session.motherUid, session.artisanId)
+                .retryOnTransientFirestoreError()
                 .catch { emit(emptyList()) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
@@ -393,6 +442,7 @@ class MainViewModel(
         .flatMapLatest { session ->
             if (session == null) flowOf(emptyList())
             else childSyncRepository.observeChildProgressEvents(session.motherUid, session.artisanId)
+                .retryOnTransientFirestoreError()
                 .catch { emit(emptyList()) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
@@ -401,6 +451,7 @@ class MainViewModel(
         .flatMapLatest { session ->
             if (session == null) flowOf(emptyList())
             else childSyncRepository.observeChildDispatchReminders(session.motherUid, session.artisanId)
+                .retryOnTransientFirestoreError()
                 .catch { emit(emptyList()) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
@@ -454,11 +505,19 @@ class MainViewModel(
         if (isBootstrappedAdmin) UserRole.ADMIN else UserRole.DISPATCHER
     )
 
-    val allUsersState: StateFlow<UiState<List<UserProfile>>> = userProfileState
-        .flatMapLatest { profileUi ->
+    val allUsersState: StateFlow<UiState<List<UserProfile>>> = combine(
+        userProfileState,
+        _isActivatingCode
+    ) { profileUi, activating ->
+        profileUi to activating
+    }.flatMapLatest { (profileUi, activating) ->
+        if (activating) {
+            flowOf(UiState.Success(emptyList()))
+        } else {
             val actual = (profileUi as? UiState.Success)?.data?.roleEnum
             if (isBootstrappedAdmin || actual == UserRole.ADMIN) {
                 repository.observeAllUserProfiles()
+                    .retryOnTransientFirestoreError()
                     .map<List<UserProfile>, UiState<List<UserProfile>>> { UiState.Success(it) }
                     .catch { err ->
                         val fsErr = generateSequence(err) { it.cause }
@@ -471,13 +530,21 @@ class MainViewModel(
                 flowOf(UiState.Success(emptyList()))
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
 
-    val roleActivationCodesState: StateFlow<UiState<List<RoleActivationCode>>> = userProfileState
-        .flatMapLatest { profileUi ->
+    val roleActivationCodesState: StateFlow<UiState<List<RoleActivationCode>>> = combine(
+        userProfileState,
+        _isActivatingCode
+    ) { profileUi, activating ->
+        profileUi to activating
+    }.flatMapLatest { (profileUi, activating) ->
+        if (activating) {
+            flowOf(UiState.Success(emptyList()))
+        } else {
             val actual = (profileUi as? UiState.Success)?.data?.roleEnum
             if (isBootstrappedAdmin || actual == UserRole.ADMIN) {
                 repository.observeRoleActivationCodes()
+                    .retryOnTransientFirestoreError()
                     .map<List<RoleActivationCode>, UiState<List<RoleActivationCode>>> { codes ->
                         if (adminIssuedCodeCache != null && codes.isNotEmpty()) {
                             _localPlaintextCodes.value = adminIssuedCodeCache.getAllForHashes(
@@ -497,7 +564,7 @@ class MainViewModel(
                 flowOf(UiState.Success(emptyList()))
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
 
     private val _reportFilters = MutableStateFlow(ReportFilterState())
     val reportFilters: StateFlow<ReportFilterState> = _reportFilters.asStateFlow()
@@ -611,6 +678,62 @@ class MainViewModel(
                 }
             }
         }
+        if (submissionNotificationHelper != null) {
+            viewModelScope.launch {
+                combine(collectionsState, motherAccessMode) { colUi, mode ->
+                    colUi to (mode is MotherAccessMode.AdminOrgWide || mode is MotherAccessMode.TeamWorkspace)
+                }.collect { (colUi, isMotherMode) ->
+                    if (!isMotherMode) {
+                        submissionNotificationTracker.resetMotherCollectionsTracking()
+                        return@collect
+                    }
+                    val items = (colUi as? UiState.Success)?.data ?: return@collect
+                    submissionNotificationTracker
+                        .onMotherCollectionsUpdated(items, currentUserId)
+                        .forEach { submissionNotificationHelper.showNotification(it) }
+                }
+            }
+            viewModelScope.launch {
+                combine(progressEventsState, motherAccessMode) { progUi, mode ->
+                    progUi to (mode is MotherAccessMode.AdminOrgWide || mode is MotherAccessMode.TeamWorkspace)
+                }.collect { (progUi, isMotherMode) ->
+                    if (!isMotherMode) {
+                        submissionNotificationTracker.resetMotherProgressTracking()
+                        return@collect
+                    }
+                    val items = (progUi as? UiState.Success)?.data ?: return@collect
+                    submissionNotificationTracker
+                        .onMotherProgressUpdated(items, currentUserId)
+                        .forEach { submissionNotificationHelper.showNotification(it) }
+                }
+            }
+            viewModelScope.launch {
+                combine(childCollections, activeChildSession) { items, session ->
+                    items to session
+                }.collect { (items, session) ->
+                    if (session == null) {
+                        submissionNotificationTracker.resetChildCollectionsTracking()
+                        return@collect
+                    }
+                    submissionNotificationTracker
+                        .onChildCollectionsUpdated(items)
+                        .forEach { submissionNotificationHelper.showNotification(it) }
+                }
+            }
+            viewModelScope.launch {
+                combine(childProgressEvents, activeChildSession) { items, session ->
+                    items to session
+                }.collect { (items, session) ->
+                    if (session == null) {
+                        submissionNotificationTracker.resetChildProgressTracking()
+                        return@collect
+                    }
+                    submissionNotificationTracker
+                        .onChildProgressUpdated(items)
+                        .forEach { submissionNotificationHelper.showNotification(it) }
+                }
+            }
+        }
     }
 
     fun clearFeedback() {
@@ -681,7 +804,7 @@ class MainViewModel(
                             _feedbackMessage.value = "Activated as Artisan: ${session.artisanName}"
                         },
                         onFailure = { err ->
-                            handleActivationFailure(err.localizedMessage ?: "Invalid or inactive Artisan activation code.")
+                            handleActivationFailure(err, "Invalid or inactive Artisan activation code.")
                         }
                     )
                 }
@@ -693,7 +816,7 @@ class MainViewModel(
                             _feedbackMessage.value = "Welcome! Activated as ${profile.roleEnum.displayName}"
                         },
                         onFailure = { err ->
-                            handleActivationFailure(err.localizedMessage ?: "Invalid or expired activation code.")
+                            handleActivationFailure(err, "Invalid or expired activation code.")
                         }
                     )
                 }
@@ -702,7 +825,16 @@ class MainViewModel(
         }
     }
 
-    private suspend fun handleActivationFailure(baseMessage: String) {
+    private suspend fun handleActivationFailure(err: Throwable, fallbackMessage: String) {
+        val baseMessage = err.localizedMessage?.takeIf { it.isNotBlank() } ?: fallbackMessage
+        val isOfflineOrConnectivityError = generateSequence(err) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .any { it.code == FirebaseFirestoreException.Code.UNAVAILABLE } ||
+            baseMessage.contains("Internet connection required", ignoreCase = true)
+        if (isOfflineOrConnectivityError) {
+            _activationError.value = baseMessage
+            return
+        }
         val nextLock = activationRateLimiter.recordFailure()
         repository.recordFailedActivationAttempt(
             uid = currentUserId,
@@ -1249,6 +1381,7 @@ class MainViewModel(
         backupContactNumber: String,
         artisanEmail: String = "",
         dobMillis: Long? = null,
+        warasMillis: Long? = null,
         active: Boolean = true,
         onSuccess: () -> Unit = {}
     ) {
@@ -1260,7 +1393,7 @@ class MainViewModel(
             val res = repository.saveArtisan(
                 editingId, photoUri, artisanName, mobileNo, itsNo, panNo, aadharNumber,
                 accountHolderName, bankName, accountNo, branch, ifscCode,
-                backupContactName, backupContactNumber, artisanEmail, dobMillis, active,
+                backupContactName, backupContactNumber, artisanEmail, dobMillis, warasMillis, active,
                 ownerUid = ownerUid
             )
             _isSubmitting.value = false
@@ -1461,6 +1594,16 @@ class MainViewModel(
             res.fold(
                 onSuccess = {
                     _feedbackMessage.value = "Collected ${com.example.model.formatInr(amount)} from ${artisan.artisanName} (${assignment.orderCode})"
+                    submissionNotificationHelper?.showNotification(
+                        submissionNotificationTracker.buildSelfPaymentNotification(
+                            recordId = "",
+                            artisanName = artisan.artisanName,
+                            amount = amount,
+                            orderCode = assignment.orderCode,
+                            paymentMode = paymentMode,
+                            requiresVerification = false
+                        )
+                    )
                     onSuccess()
                 },
                 onFailure = { _feedbackMessage.value = it.localizedMessage ?: "Failed to record collection" }
@@ -1588,7 +1731,18 @@ class MainViewModel(
             )
             _isSubmitting.value = false
             res.fold(
-                onSuccess = {
+                onSuccess = { collectionId ->
+                    submissionNotificationTracker.markSelfSubmittedCollection(collectionId)
+                    submissionNotificationHelper?.showNotification(
+                        submissionNotificationTracker.buildSelfPaymentNotification(
+                            recordId = collectionId,
+                            artisanName = artisanName,
+                            amount = amount,
+                            orderCode = assignment.orderCode,
+                            paymentMode = paymentMode,
+                            requiresVerification = true
+                        )
+                    )
                     _feedbackMessage.value = "Submitted ${formatInr(amount)} for Admin verification"
                     onSuccess()
                 },
@@ -1618,7 +1772,16 @@ class MainViewModel(
             )
             _isSubmitting.value = false
             res.fold(
-                onSuccess = {
+                onSuccess = { eventId ->
+                    submissionNotificationTracker.markSelfSubmittedProgress(eventId)
+                    submissionNotificationHelper?.showNotification(
+                        submissionNotificationTracker.buildSelfProgressNotification(
+                            recordId = eventId,
+                            qtyDelta = qtyCompletedDelta,
+                            orderCode = assignment.orderCode,
+                            toyName = assignment.toyName
+                        )
+                    )
                     _feedbackMessage.value = "Progress update queued (+${qtyCompletedDelta} pcs)"
                     onSuccess()
                 },

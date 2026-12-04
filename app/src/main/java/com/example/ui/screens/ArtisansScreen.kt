@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cake
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -98,6 +99,7 @@ import com.example.model.ArtisanPaymentCollection
 import com.example.model.ArtisanProgressEvent
 import com.example.model.AssignmentFinancialStatus
 import com.example.model.BirthdayWishEngine
+import com.example.model.MisriCalendarEngine
 import com.example.model.CollectionVerificationStatus
 import com.example.model.PaymentMode
 import com.example.model.ProgressEventStatus
@@ -118,6 +120,7 @@ import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FormSectionHeader
 import com.example.ui.components.MediaPickerField
+import com.example.ui.components.MisriDatePickerField
 import com.example.ui.components.OptionalDobPickerField
 import com.example.ui.components.RoleRestrictedBanner
 import com.example.ui.components.bringIntoViewOnIme
@@ -149,7 +152,7 @@ fun ArtisansScreen(
         itsNo: String, panNo: String, aadharNumber: String, accountHolderName: String, bankName: String,
         accountNo: String, branch: String, ifscCode: String,
         backupContactName: String, backupContactNumber: String, artisanEmail: String,
-        dobMillis: Long?, active: Boolean,
+        dobMillis: Long?, warasMillis: Long?, active: Boolean,
         onDone: () -> Unit
     ) -> Unit,
     onToggleArtisanActive: (Artisan, Boolean) -> Unit = { _, _ -> },
@@ -225,8 +228,6 @@ fun ArtisansScreen(
     }
     val activeArtisans = remember(filtered) { filtered.filter { it.active } }
     val inactiveArtisans = remember(filtered) { filtered.filter { !it.active } }
-    val totalActiveCount = remember(artisans) { artisans.count { it.active } }
-    val totalInactiveCount = remember(artisans) { artisans.count { !it.active } }
     val showActiveItems = activeGroupExpanded || (normalizedQuery.isNotBlank() && activeArtisans.isNotEmpty())
     val showInactiveItems = inactiveGroupExpanded || (normalizedQuery.isNotBlank() && inactiveArtisans.isNotEmpty())
 
@@ -274,27 +275,6 @@ fun ArtisansScreen(
                     placeholder = "Search artisan by name, email, mobile, ITS, or Aadhar",
                     modifier = Modifier.testTag("artisan_search_input")
                 )
-
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("artisan_total_count_banner")
-                ) {
-                    Text(
-                        text = if (normalizedQuery.isBlank()) {
-                            "Total Artisans: ${artisans.size} • Active: $totalActiveCount • Inactive: $totalInactiveCount"
-                        } else {
-                            "Showing ${filtered.size} of ${artisans.size} artisans (Active: ${activeArtisans.size} • Inactive: ${inactiveArtisans.size})"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    )
-                }
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -501,10 +481,10 @@ fun ArtisansScreen(
         ArtisanFormDialog(
             editingArtisan = editingArtisan,
             isSubmitting = isSubmitting,
-            onSave = { photo, name, mobile, dob, its, pan, aadhar, holder, bank, accNo, branch, ifsc, bName, bNum, email, active ->
+            onSave = { photo, name, mobile, dob, waras, its, pan, aadhar, holder, bank, accNo, branch, ifsc, bName, bNum, email, active ->
                 onSaveArtisan(
                     editingArtisan?.id, photo, name, mobile, its, pan, aadhar,
-                    holder, bank, accNo, branch, ifsc, bName, bNum, email, dob, active
+                    holder, bank, accNo, branch, ifsc, bName, bNum, email, dob, waras, active
                 ) { showDialog = false }
             },
             onDismiss = { showDialog = false }
@@ -1147,6 +1127,27 @@ private fun ArtisanCard(
                                 )
                             }
                         }
+                        val warasMillis = artisan.effectiveWarasMillis
+                        if (warasMillis != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CalendarMonth,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Waras Date: ${MisriCalendarEngine.formatMisriDate(warasMillis)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("artisan_waras_text_${artisan.id}")
+                                )
+                            }
+                        }
                         if (isBirthday) {
                             FilledTonalButton(
                                 onClick = onWishBirthday,
@@ -1786,7 +1787,7 @@ private fun ArtisanFormDialog(
     editingArtisan: Artisan?,
     isSubmitting: Boolean,
     onSave: (
-        photoUri: String?, artisanName: String, mobileNo: String, dobMillis: Long?, itsNo: String,
+        photoUri: String?, artisanName: String, mobileNo: String, dobMillis: Long?, warasMillis: Long?, itsNo: String,
         panNo: String, aadharNumber: String, accountHolderName: String, bankName: String, accountNo: String,
         branch: String, ifscCode: String, backupContactName: String, backupContactNumber: String,
         artisanEmail: String, active: Boolean
@@ -1797,6 +1798,7 @@ private fun ArtisanFormDialog(
     var artisanName by remember { mutableStateOf(editingArtisan?.artisanName ?: "") }
     var mobileNo by remember { mutableStateOf(editingArtisan?.mobileNo ?: "") }
     var dobMillis by remember { mutableStateOf(editingArtisan?.dobMillis) }
+    var warasMillis by remember { mutableStateOf(editingArtisan?.warasMillis ?: editingArtisan?.dobMillis) }
     var itsNo by remember { mutableStateOf(editingArtisan?.itsNo ?: "") }
     var panNo by remember { mutableStateOf(editingArtisan?.panNo ?: "") }
     var aadharNumber by remember { mutableStateOf(editingArtisan?.aadharNumber ?: "") }
@@ -1856,7 +1858,7 @@ private fun ArtisanFormDialog(
                     ).isEmpty()
                     if (valid) {
                         onSave(
-                            photoUri, artisanName.trim(), mobileNo.trim(), dobMillis, itsNo.trim(),
+                            photoUri, artisanName.trim(), mobileNo.trim(), dobMillis, warasMillis, itsNo.trim(),
                             panNo.trim().uppercase(), aadharNumber.trim(), accountHolderName.trim(), bankName.trim(),
                             accountNo.trim(), branch.trim(), ifscCode.trim().uppercase(),
                             backupName.trim(), backupNumber.trim(), artisanEmail.trim(), active
@@ -1908,10 +1910,26 @@ private fun ArtisanFormDialog(
                 OptionalDobPickerField(
                     label = "Date of Birth (Optional)",
                     selectedMillis = dobMillis,
-                    onDateSelected = { dobMillis = it },
+                    onDateSelected = { pickedDob ->
+                        dobMillis = pickedDob
+                        if (pickedDob != null) {
+                            // Automatically calculate and populate Waras Date in Misri Calendar from DOB
+                            warasMillis = pickedDob
+                        }
+                    },
                     placeholder = "Select Date of Birth",
                     errorMessage = dobErr,
                     modifier = Modifier.testTag("artisan_dob_input")
+                )
+
+                MisriDatePickerField(
+                    label = "Waras Date (Fatimi Calendar)",
+                    selectedMillis = warasMillis,
+                    dobMillis = dobMillis,
+                    onDateSelected = { warasMillis = it },
+                    placeholder = "Select Waras Date (Fatimi Calendar)",
+                    errorMessage = null,
+                    modifier = Modifier.testTag("artisan_waras_input")
                 )
 
                 CompactFormTextField(

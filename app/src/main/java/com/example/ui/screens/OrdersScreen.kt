@@ -97,7 +97,6 @@ import com.example.ui.components.CompactFormTextField
 import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.components.FormHeaderBanner
 import com.example.ui.components.FormSectionHeader
 import com.example.ui.components.RoleRestrictedBanner
 import com.example.ui.components.bringIntoViewOnIme
@@ -235,6 +234,7 @@ private fun NewOrderTabContent(
     var showConfirm by remember { mutableStateOf(false) }
     var editingOrder by remember { mutableStateOf<ToyOrder?>(null) }
     var deletingOrder by remember { mutableStateOf<ToyOrder?>(null) }
+    var newOrderExpanded by rememberSaveable { mutableStateOf(false) }
 
     val focusManager = LocalFocusManager.current
     val toyErr = if (showValidation && selectedToy == null) "Select a toy from Toy Master" else null
@@ -247,28 +247,21 @@ private fun NewOrderTabContent(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (canManage) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            item(key = "new_order_capsule") {
+                CollapsibleSectionCapsule(
+                    title = "New Order",
+                    subtitle = "Tap to expand and generate a new production order",
+                    icon = Icons.Default.PostAdd,
+                    expanded = newOrderExpanded,
+                    onToggle = { newOrderExpanded = !newOrderExpanded },
+                    headerTestTag = "new_order_capsule_header",
+                    badgeText = if (toys.isNotEmpty()) "${toys.size} toys" else null,
+                    modifier = Modifier.testTag("new_order_capsule")
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        FormHeaderBanner(
-                            title = "Generate New Production Order",
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Default.PostAdd,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        )
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
                             // Group 1: Order Details
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -475,23 +468,22 @@ private fun NewOrderTabContent(
                                 }
                             }
 
-                            Button(
-                                enabled = !isSubmitting,
-                                onClick = {
-                                    showValidation = true
-                                    val validQty = Validators.validatePositiveInt(qtyText, "Quantity") == null
-                                    if (selectedToy != null && validQty && dateErr == null) {
-                                        showConfirm = true
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("generate_order_button")
-                            ) {
-                                Text("Generate New Order", fontWeight = FontWeight.SemiBold)
-                            }
+                        Button(
+                            enabled = !isSubmitting,
+                            onClick = {
+                                showValidation = true
+                                val validQty = Validators.validatePositiveInt(qtyText, "Quantity") == null
+                                if (selectedToy != null && validQty && dateErr == null) {
+                                    showConfirm = true
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("generate_order_button")
+                        ) {
+                            Text("Generate New Order", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1123,6 +1115,7 @@ private fun ArtisanPlacementTabContent(
     var showValidation by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
     var deletingAssignment by remember { mutableStateOf<ArtisanAssignment?>(null) }
+    var artisanPlacementExpanded by rememberSaveable { mutableStateOf(false) }
     var assignmentsExpanded by rememberSaveable { mutableStateOf(false) }
 
     val focusManager = LocalFocusManager.current
@@ -1136,28 +1129,25 @@ private fun ArtisanPlacementTabContent(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (canManage) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            item(key = "artisan_placement_capsule") {
+                CollapsibleSectionCapsule(
+                    title = "Artisan Placement",
+                    subtitle = if (activeArtisans.isEmpty()) {
+                        "No active artisans available for placement"
+                    } else {
+                        "Tap to expand and assign pending orders to artisans"
+                    },
+                    icon = Icons.Default.AssignmentInd,
+                    expanded = artisanPlacementExpanded,
+                    onToggle = { artisanPlacementExpanded = !artisanPlacementExpanded },
+                    headerTestTag = "artisan_placement_capsule_header",
+                    badgeText = if (activeArtisans.isNotEmpty()) "${activeArtisans.size} active" else null,
+                    modifier = Modifier.testTag("artisan_placement_capsule")
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        FormHeaderBanner(
-                            title = "Place Order to Artisans",
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Default.AssignmentInd,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        )
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
                             // Group 1: Order & Schedule Selection
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -1564,25 +1554,24 @@ private fun ArtisanPlacementTabContent(
                                 }
                             }
 
-                            Button(
-                                enabled = !isSubmitting && selectedOrder != null && !exceedsPending && totalGridQty > 0L,
-                                onClick = {
-                                    showValidation = true
-                                    val validRows = gridRows.all {
-                                        it.selectedArtisan != null && (it.qtyText.toLongOrNull() ?: 0L) > 0L
-                                    }
-                                    if (selectedOrder != null && validRows && !exceedsPending && totalGridQty > 0L) {
-                                        showConfirm = true
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("submit_placement_button")
-                            ) {
-                                Text("Confirm Artisan Placement", fontWeight = FontWeight.SemiBold)
-                            }
+                        Button(
+                            enabled = !isSubmitting && selectedOrder != null && !exceedsPending && totalGridQty > 0L,
+                            onClick = {
+                                showValidation = true
+                                val validRows = gridRows.all {
+                                    it.selectedArtisan != null && (it.qtyText.toLongOrNull() ?: 0L) > 0L
+                                }
+                                if (selectedOrder != null && validRows && !exceedsPending && totalGridQty > 0L) {
+                                    showConfirm = true
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("submit_placement_button")
+                        ) {
+                            Text("Confirm Artisan Placement", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

@@ -141,6 +141,7 @@ object BackupPayloadMapper {
         put("artisanName", item.artisanName.trim().take(100))
         put("mobileNo", item.mobileNo.trim())
         item.dobMillis?.let { put("dobMillis", it) }
+        item.warasMillis?.let { put("warasMillis", it) }
         put("itsNo", item.itsNo.trim().take(40))
         put("panNo", item.panNo.trim().uppercase())
         val aadhar = item.aadharNumber.trim()
@@ -170,6 +171,7 @@ object BackupPayloadMapper {
         put("artisanName", item.artisanName.trim().take(100))
         put("mobileNo", item.mobileNo.trim())
         item.dobMillis?.let { put("dobMillis", it) }
+        item.warasMillis?.let { put("warasMillis", it) }
         put("itsNo", item.itsNo.trim().take(40))
         put("panNo", item.panNo.trim().uppercase())
         val aadhar = item.aadharNumber.trim()

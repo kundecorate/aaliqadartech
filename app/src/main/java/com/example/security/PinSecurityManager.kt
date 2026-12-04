@@ -41,7 +41,7 @@ object PinHasher {
             return "PIN must be exactly 4 digits."
         }
         if (pin.all { it == pin[0] }) {
-            return "Avoid repeating the same digit (e.g. ${pin[0].toString().repeat(4)})."
+            return "Avoid repeating the same digit."
         }
         if (pin in COMMON_WEAK_PINS) {
             return "PIN is too easy to guess. Choose a less common 4-digit combination."

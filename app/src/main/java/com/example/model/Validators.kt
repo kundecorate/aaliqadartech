@@ -594,3 +594,14 @@ fun endOfDayMillis(millis: Long): Long {
     }
     return cal.timeInMillis
 }
+
+fun resolveDaytimeGreeting(hourOfDay: Int): String = when {
+    hourOfDay < 12 -> "Good Morning"
+    hourOfDay < 17 -> "Good Afternoon"
+    else -> "Good Evening"
+}
+
+fun currentLocalDaytimeGreeting(nowMillis: Long = System.currentTimeMillis()): String {
+    val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    return resolveDaytimeGreeting(cal.get(Calendar.HOUR_OF_DAY))
+}

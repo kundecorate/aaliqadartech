@@ -251,6 +251,7 @@ data class Artisan(
     val artisanName: String = "",
     val mobileNo: String = "",
     val dobMillis: Long? = null,
+    val warasMillis: Long? = null,
     val itsNo: String = "",
     val panNo: String = "",
     val aadharNumber: String = "",
@@ -269,7 +270,10 @@ data class Artisan(
     val recordedByRole: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    @get:Exclude
+    val effectiveWarasMillis: Long? get() = warasMillis ?: dobMillis
+}
 
 @Keep
 @IgnoreExtraProperties

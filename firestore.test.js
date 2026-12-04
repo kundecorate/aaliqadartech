@@ -2410,4 +2410,204 @@ test("Artisan Birthdays Directory: Admin/Order Manager write PII-free entries; C
   await assertFails(outsiderDb.doc(`users/${adminUid}/artisan_birthdays/artisan_other`).get());
 });
 
+test("Activation Code edge cases: 3-write batch with attempt reset, expired lockout, revoked child re-link, and saturated attempts", async () => {
+  const past = new Date(Date.now() - 10_000);
+  const adminUid = "admin_act_edge";
+  const roleUserUid = "role_retry_uid";
+  const revokedChildUid = "revoked_child_uid";
+  const revokedToRoleUid = "revoked_to_role_uid";
+  const saturatedUid = "saturated_uid";
 
+  const roleCodeHash = sha256Hex("ACRETRY7777HHHH");
+  const roleAfterRevokeHash = sha256Hex("ACREV2MGR8888JJ");
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc(`users/${adminUid}`).set({
+      userId: adminUid,
+      displayName: "Admin",
+      email: "kundecorate@gmail.com",
+      role: "ADMIN",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.doc(`role_activation_codes/${roleCodeHash}`).set({
+      codeHash: roleCodeHash,
+      codePreview: "AC-••••-••••-HHHH",
+      role: "ORDER_MANAGER",
+      status: "ACTIVE",
+      assignedEmail: "",
+      issuedByUid: adminUid,
+      issuedByName: "Admin",
+      usedByUid: "",
+      usedByEmail: "",
+      usedAtMillis: 0,
+      expiresAtMillis: 0,
+      note: "Retry test",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.doc(`role_activation_codes/${roleAfterRevokeHash}`).set({
+      codeHash: roleAfterRevokeHash,
+      codePreview: "AC-••••-••••-88JJ",
+      role: "DISPATCHER",
+      status: "ACTIVE",
+      assignedEmail: "",
+      issuedByUid: adminUid,
+      issuedByName: "Admin",
+      usedByUid: "",
+      usedByEmail: "",
+      usedAtMillis: 0,
+      expiresAtMillis: 0,
+      note: "Revoked child to dispatcher",
+      createdAt: past,
+      updatedAt: past,
+    });
+    // User had prior failed attempts and an expired Tier 1 lockout
+    await db.doc(`activation_attempts/${roleUserUid}`).set({
+      userId: roleUserUid,
+      failedAttempts: 5,
+      lockoutTier: 1,
+      lockedUntilMillis: Date.now() - 5000,
+      createdAt: past,
+      updatedAt: past,
+    });
+    // Revoked child device (active: false) + prior failed attempt
+    await db.doc(`artisan_sessions/${revokedChildUid}`).set({
+      childUid: revokedChildUid,
+      motherUid: adminUid,
+      artisanId: "artisan_r1",
+      artisanName: "Fatema",
+      linkCode: "CCOLD1111",
+      childEmail: "fatema@gmail.com",
+      active: false,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.doc(`activation_attempts/${revokedChildUid}`).set({
+      userId: revokedChildUid,
+      failedAttempts: 2,
+      lockoutTier: 0,
+      lockedUntilMillis: 0,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.doc("link_codes/CCNEW2222").set({
+      code: "CCNEW2222",
+      motherUid: adminUid,
+      artisanId: "artisan_r1",
+      artisanName: "Fatema",
+      claimedByUid: "",
+      active: true,
+      createdAt: past,
+      updatedAt: past,
+    });
+    // Revoked child device migrating to Dispatcher role
+    await db.doc(`artisan_sessions/${revokedToRoleUid}`).set({
+      childUid: revokedToRoleUid,
+      motherUid: adminUid,
+      artisanId: "artisan_r2",
+      artisanName: "Mariya",
+      linkCode: "CCOLD3333",
+      childEmail: "mariya@gmail.com",
+      active: false,
+      createdAt: past,
+      updatedAt: past,
+    });
+    // Saturated attempts at 100
+    await db.doc(`activation_attempts/${saturatedUid}`).set({
+      userId: saturatedUid,
+      failedAttempts: 100,
+      lockoutTier: 3,
+      lockedUntilMillis: Date.now() - 1000,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  const roleUserDb = testEnv.authenticatedContext(roleUserUid, { email: "mgr.retry@gmail.com", email_verified: true }).firestore();
+  const revokedChildDb = testEnv.authenticatedContext(revokedChildUid, { email: "fatema@gmail.com", email_verified: true }).firestore();
+  const revokedToRoleDb = testEnv.authenticatedContext(revokedToRoleUid, { email: "mariya@gmail.com", email_verified: true }).firestore();
+  const saturatedDb = testEnv.authenticatedContext(saturatedUid, { email: "sat@gmail.com", email_verified: true }).firestore();
+
+  // 1. 3-write batch role activation resets existing activation_attempts after expired lockout
+  const roleRetryBatch = roleUserDb.batch();
+  roleRetryBatch.update(roleUserDb.doc(`role_activation_codes/${roleCodeHash}`), {
+    status: "USED",
+    usedByUid: roleUserUid,
+    usedByEmail: "mgr.retry@gmail.com",
+    usedAtMillis: Date.now() - 200,
+    updatedAt: new Date(Date.now() - 200),
+  });
+  roleRetryBatch.set(roleUserDb.doc(`users/${roleUserUid}`), {
+    userId: roleUserUid,
+    displayName: "Retry Manager",
+    email: "mgr.retry@gmail.com",
+    role: "ORDER_MANAGER",
+    activationCodeHash: roleCodeHash,
+    createdAt: new Date(Date.now() - 200),
+    updatedAt: new Date(Date.now() - 200),
+  });
+  roleRetryBatch.update(roleUserDb.doc(`activation_attempts/${roleUserUid}`), {
+    failedAttempts: 0,
+    lockoutTier: 0,
+    lockedUntilMillis: 0,
+    updatedAt: new Date(Date.now() - 200),
+  });
+  await assertSucceeds(roleRetryBatch.commit());
+
+  // 2. Revoked child device re-links with new CC code & resets activation_attempts in 3-write batch
+  const relinkBatch = revokedChildDb.batch();
+  relinkBatch.update(revokedChildDb.doc("link_codes/CCNEW2222"), {
+    claimedByUid: revokedChildUid,
+    updatedAt: new Date(Date.now() - 200),
+  });
+  relinkBatch.set(revokedChildDb.doc(`artisan_sessions/${revokedChildUid}`), {
+    childUid: revokedChildUid,
+    motherUid: adminUid,
+    artisanId: "artisan_r1",
+    artisanName: "Fatema",
+    linkCode: "CCNEW2222",
+    childEmail: "fatema@gmail.com",
+    active: true,
+    createdAt: new Date(Date.now() - 200),
+    updatedAt: new Date(Date.now() - 200),
+  });
+  relinkBatch.update(revokedChildDb.doc(`activation_attempts/${revokedChildUid}`), {
+    failedAttempts: 0,
+    lockoutTier: 0,
+    lockedUntilMillis: 0,
+    updatedAt: new Date(Date.now() - 200),
+  });
+  await assertSucceeds(relinkBatch.commit());
+
+  // 3. Revoked child device can onboard as Mother role with valid AC code
+  const migrateBatch = revokedToRoleDb.batch();
+  migrateBatch.update(revokedToRoleDb.doc(`role_activation_codes/${roleAfterRevokeHash}`), {
+    status: "USED",
+    usedByUid: revokedToRoleUid,
+    usedByEmail: "mariya@gmail.com",
+    usedAtMillis: Date.now() - 200,
+    updatedAt: new Date(Date.now() - 200),
+  });
+  migrateBatch.set(revokedToRoleDb.doc(`users/${revokedToRoleUid}`), {
+    userId: revokedToRoleUid,
+    displayName: "Mariya Dispatcher",
+    email: "mariya@gmail.com",
+    role: "DISPATCHER",
+    activationCodeHash: roleAfterRevokeHash,
+    createdAt: new Date(Date.now() - 200),
+    updatedAt: new Date(Date.now() - 200),
+  });
+  await assertSucceeds(migrateBatch.commit());
+
+  // 4. Saturated failedAttempts == 100 can still record another tier escalation
+  await assertSucceeds(
+    saturatedDb.doc(`activation_attempts/${saturatedUid}`).update({
+      failedAttempts: 100,
+      lockoutTier: 4,
+      lockedUntilMillis: Date.now() + 900_000,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});

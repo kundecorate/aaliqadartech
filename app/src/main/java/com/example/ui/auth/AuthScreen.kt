@@ -321,6 +321,7 @@ fun AuthScreen(
                 Text(
                     text = "Crochet Craft",
                     style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(

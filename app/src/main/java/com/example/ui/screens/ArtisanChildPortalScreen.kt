@@ -108,6 +108,7 @@ import com.example.model.ProgressEventStatus
 import com.example.model.Toy
 import com.example.model.ToyOrder
 import com.example.model.Validators
+import com.example.model.currentLocalDaytimeGreeting
 import com.example.model.formatDate
 import com.example.model.formatInr
 import com.example.model.startOfDayMillis
@@ -221,10 +222,13 @@ fun ArtisanChildPortalScreen(
     var showUnpairConfirm by remember { mutableStateOf(false) }
 
     var currentDayKey by remember { mutableStateOf(DispatchCalendarEngine.formatLocalDateKey()) }
+    var daytimeGreeting by remember { mutableStateOf(currentLocalDaytimeGreeting()) }
     LaunchedEffect(Unit) {
         while (true) {
             val latest = DispatchCalendarEngine.formatLocalDateKey()
             if (latest != currentDayKey) currentDayKey = latest
+            val latestGreeting = currentLocalDaytimeGreeting()
+            if (latestGreeting != daytimeGreeting) daytimeGreeting = latestGreeting
             delay(30_000L)
         }
     }
@@ -396,7 +400,7 @@ fun ArtisanChildPortalScreen(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Namaste, $displayName",
+                                        text = "$daytimeGreeting, $displayName",
                                         style = MaterialTheme.typography.headlineSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,

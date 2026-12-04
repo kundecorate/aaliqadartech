@@ -24,7 +24,7 @@ data class BirthdaySlogan(
 data class SalgirahWishMessage(
     val celebrantName: String,
     val prefix: String = "Salgirah Mubarak! ",
-    val suffix: String = " Khuda Ta'ala tamne Syedna Aali Qadar Mufaddal Saifuddin Aaqa (TUS) na saya ma tamne hamesha sehat, afiyat, ane lambi umar ata kare. Aamin."
+    val suffix: String = " Khuda Ta'ala Syedna Aali Qadar Mufaddal Saifuddin Aaqa (TUS) na saya ma tamne hamesha sehat, afiyat, ane lambi umar ata kare.\nAne HAPPY THREADS nu kaam karvani yaari ane taufiq aape.\n Aamin."
 ) {
     val fullText: String
         get() = "$prefix$celebrantName$suffix"

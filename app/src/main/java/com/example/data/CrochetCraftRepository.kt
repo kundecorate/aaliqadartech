@@ -37,15 +37,20 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.PersistentCacheSettings
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.tasks.await
 
 data class AssignmentPlacementDraft(
@@ -187,6 +192,7 @@ interface ManufacturingRepository {
         backupContactNumber: String,
         artisanEmail: String = "",
         dobMillis: Long? = null,
+        warasMillis: Long? = null,
         active: Boolean = true,
         ownerUid: String = ""
     ): Result<Unit>
@@ -463,11 +469,25 @@ class CrochetCraftRepository(
         require(uid.isNotBlank()) { "Authenticated user ID required" }
         val path = "users/$uid"
         emitAll(
-            userDoc(uid).snapshots()
+            userDoc(uid).snapshots(MetadataChanges.INCLUDE)
+                .filter { snapshot -> !(snapshot.exists() && snapshot.metadata.hasPendingWrites()) }
                 .map { snapshot ->
                     if (snapshot.exists()) {
                         snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     } else null
+                }
+                .retryWhen { error, attempt ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    val transient = firestoreError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        firestoreError?.code == FirebaseFirestoreException.Code.UNAVAILABLE
+                    if (transient && attempt < 2 && auth.currentUser?.uid == uid) {
+                        delay(350L * (attempt + 1))
+                        true
+                    } else {
+                        false
+                    }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -539,6 +559,19 @@ class CrochetCraftRepository(
                         snapshot.getString("ownerUid")?.takeIf { it.isNotBlank() } ?: fallbackUid
                     } else {
                         fallbackUid
+                    }
+                }
+                .retryWhen { error, attempt ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    val transient = firestoreError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        firestoreError?.code == FirebaseFirestoreException.Code.UNAVAILABLE
+                    if (transient && attempt < 3 && auth.currentUser != null) {
+                        delay(350L * (attempt + 1))
+                        true
+                    } else {
+                        false
                     }
                 }
                 .catch { error ->
@@ -1214,9 +1247,42 @@ class CrochetCraftRepository(
             }
             val codeHash = ActivationCodeCrypto.sha256Hex(normalized)
 
+            val existingProfile = try {
+                userDoc(uid).get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    throw IllegalStateException("Internet connection required to verify and activate your code.", e)
+                }
+                null
+            } catch (_: Exception) {
+                null
+            }
+            if (existingProfile?.exists() == true) {
+                val existingObj = existingProfile.toObject(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                if (existingObj != null) {
+                    return Result.success(existingObj)
+                }
+            }
+
             val now = System.currentTimeMillis()
             val attemptSnap = try {
-                activationAttemptDoc(uid).get().await()
+                activationAttemptDoc(uid).get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    throw IllegalStateException("Internet connection required to verify and activate your code.", e)
+                }
+                try {
+                    activationAttemptDoc(uid).get().await()
+                } catch (_: Exception) {
+                    null
+                }
             } catch (_: Exception) {
                 null
             }
@@ -1226,7 +1292,16 @@ class CrochetCraftRepository(
                 throw IllegalStateException("Too many failed attempts. Please wait ${remSec}s before trying again.")
             }
 
-            val codeSnap = roleCodesCol().document(codeHash).get().await()
+            val codeSnap = try {
+                roleCodesCol().document(codeHash).get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    throw IllegalStateException("Internet connection required to verify and activate your code.", e)
+                }
+                throw e
+            }
             if (!codeSnap.exists()) {
                 throw IllegalArgumentException("Activation code not found or invalid. Check the code with your Admin.")
             }
@@ -1248,7 +1323,7 @@ class CrochetCraftRepository(
             val displayName = (user.displayName?.takeIf { it.isNotBlank() }
                 ?: userEmail.substringBefore("@").takeIf { it.isNotBlank() }
                 ?: "Studio Member").take(100)
-            val safeEmail = userEmail.ifBlank { "member@crochetcraft.local" }
+            val safeEmail = if (userEmail.length >= 3) userEmail else "member@crochetcraft.local"
             val assignedRole = codeRecord.roleEnum
 
             val batch = db.batch()
@@ -1305,10 +1380,12 @@ class CrochetCraftRepository(
             throw e
         } catch (e: FirebaseFirestoreException) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            val msg = if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                "Permission denied. Please verify your activation code or wait for your lockout cooldown to expire."
-            } else {
-                e.localizedMessage ?: "Failed to redeem activation code."
+            val msg = when (e.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    "Permission denied. Please verify your activation code or wait for your lockout cooldown to expire."
+                FirebaseFirestoreException.Code.UNAVAILABLE ->
+                    "Internet connection required to verify and activate your code."
+                else -> e.localizedMessage ?: "Failed to redeem activation code."
             }
             Result.failure(IllegalArgumentException(msg, e))
         } catch (e: Exception) {
@@ -1319,7 +1396,13 @@ class CrochetCraftRepository(
 
     override suspend fun getActivationAttemptState(uid: String): ActivationAttemptRecord? {
         return try {
-            val snap = activationAttemptDoc(uid).get().await()
+            val snap = try {
+                activationAttemptDoc(uid).get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                activationAttemptDoc(uid).get().await()
+            }
             if (!snap.exists()) null
             else ActivationAttemptRecord(
                 failedAttempts = (snap.getLong("failedAttempts") ?: 0L).toInt(),
@@ -1342,7 +1425,13 @@ class CrochetCraftRepository(
             val actorUid = requireUserId()
             check(actorUid == uid) { "UID mismatch" }
             val ref = activationAttemptDoc(uid)
-            val snap = ref.get().await()
+            val snap = try {
+                ref.get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ref.get().await()
+            }
             val safeFailures = failedAttempts.coerceAtLeast(1).coerceAtMost(100)
             val safeTier = lockoutTier.coerceIn(0, 20)
             val safeUntil = lockedUntilMillis.coerceAtLeast(0L)
@@ -1362,11 +1451,16 @@ class CrochetCraftRepository(
                 val nextFailures = maxOf(prevFailures + 1, safeFailures).coerceAtMost(100)
                 val prevTier = (snap.getLong("lockoutTier") ?: 0L).toInt()
                 val prevUntil = snap.getLong("lockedUntilMillis") ?: 0L
+                val nextTier = maxOf(prevTier, safeTier)
+                val nextUntil = maxOf(prevUntil, safeUntil)
+                if (prevFailures >= 100 && nextTier <= prevTier && nextUntil <= prevUntil) {
+                    return Result.success(Unit)
+                }
                 ref.update(
                     mapOf(
                         "failedAttempts" to nextFailures,
-                        "lockoutTier" to maxOf(prevTier, safeTier),
-                        "lockedUntilMillis" to maxOf(prevUntil, safeUntil),
+                        "lockoutTier" to nextTier,
+                        "lockedUntilMillis" to nextUntil,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -1790,6 +1884,7 @@ class CrochetCraftRepository(
             backupContactNumber = artisan.backupContactNumber,
             artisanEmail = artisan.artisanEmail,
             dobMillis = artisan.dobMillis,
+            warasMillis = artisan.warasMillis,
             active = artisan.active,
             ownerUid = artisan.userId
         )
@@ -1811,6 +1906,7 @@ class CrochetCraftRepository(
         backupContactNumber: String,
         artisanEmail: String,
         dobMillis: Long?,
+        warasMillis: Long?,
         active: Boolean,
         ownerUid: String
     ): Result<Unit> {
@@ -1847,6 +1943,7 @@ class CrochetCraftRepository(
                     "artisanName" to artisanName.trim(),
                     "mobileNo" to mobileNo.trim(),
                     "dobMillis" to dobMillis,
+                    "warasMillis" to warasMillis,
                     "itsNo" to itsNo.trim(),
                     "panNo" to cleanPan,
                     "aadharNumber" to cleanAadhar,
@@ -1893,6 +1990,7 @@ class CrochetCraftRepository(
                     "artisanEmail" to cleanEmail,
                     "active" to active,
                     "dobMillis" to (dobMillis ?: FieldValue.delete()),
+                    "warasMillis" to (warasMillis ?: FieldValue.delete()),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (cleanPhoto != null) {

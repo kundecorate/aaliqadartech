@@ -90,6 +90,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import com.example.model.BirthdayWishEngine
+import com.example.model.MisriCalendarEngine
 import com.example.model.formatDobDate
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -123,6 +124,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -174,6 +176,7 @@ fun CrochetTopBar(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1437,7 +1440,7 @@ fun BrandAttributionTagline(
         Text(
             text = stringResource(R.string.about_brand_name),
             style = MaterialTheme.typography.titleMedium.copy(
-                fontFamily = PlayfairDisplayFontFamily,
+                fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
                 lineHeight = 22.sp,

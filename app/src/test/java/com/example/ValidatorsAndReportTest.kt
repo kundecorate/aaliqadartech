@@ -15,6 +15,7 @@ import com.example.model.ToyMaterialEntry
 import com.example.model.ToyOrder
 import com.example.model.UserRole
 import com.example.model.Validators
+import com.example.model.resolveDaytimeGreeting
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -367,5 +368,16 @@ class ValidatorsAndReportTest {
         assertEquals(1, heavyImpact.assignmentsCount)
         assertEquals(1, heavyImpact.dispatchesCount)
         assertEquals(1, heavyImpact.collectionsCount)
+    }
+
+    @Test
+    fun `daytime greeting resolves morning, afternoon, and evening boundaries`() {
+        assertEquals("Good Morning", resolveDaytimeGreeting(0))
+        assertEquals("Good Morning", resolveDaytimeGreeting(8))
+        assertEquals("Good Morning", resolveDaytimeGreeting(11))
+        assertEquals("Good Afternoon", resolveDaytimeGreeting(12))
+        assertEquals("Good Afternoon", resolveDaytimeGreeting(16))
+        assertEquals("Good Evening", resolveDaytimeGreeting(17))
+        assertEquals("Good Evening", resolveDaytimeGreeting(22))
     }
 }

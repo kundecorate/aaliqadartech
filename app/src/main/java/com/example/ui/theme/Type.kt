@@ -27,22 +27,24 @@ val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold)
 )
 
+val ScreenTitleFontFamily = FontFamily.SansSerif
+
 val CrochetTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = PlayfairDisplayFontFamily,
+        fontFamily = ScreenTitleFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 30.sp,
         lineHeight = 36.sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = PlayfairDisplayFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = ScreenTitleFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 32.sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = PlayfairDisplayFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = ScreenTitleFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 28.sp
     ),

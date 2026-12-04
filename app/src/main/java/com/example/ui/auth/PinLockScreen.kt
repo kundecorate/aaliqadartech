@@ -1,29 +1,28 @@
 package com.example.ui.auth
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.view.WindowManager
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -34,47 +33,44 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -82,8 +78,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.security.PinActionResult
 import com.example.security.PinHasher
 import com.example.security.PinSecurityState
-import com.example.ui.theme.JetBrainsMonoFontFamily
-import kotlin.math.roundToInt
 
 private enum class SetupStep {
     CREATE,
@@ -96,11 +90,12 @@ private enum class ChangePinStep {
     CONFIRM
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PinLockScreen(
     pinState: PinSecurityState,
     userDisplayName: String,
-    userEmail: String,
+    @Suppress("UNUSED_PARAMETER") userEmail: String,
     roleLabel: String,
     isProcessing: Boolean,
     onSetupPin: (pin: String, confirmPin: String, onResult: (PinActionResult) -> Unit) -> Unit,
@@ -114,31 +109,56 @@ fun PinLockScreen(
     BackHandler(enabled = true) {}
 
     val haptic = LocalHapticFeedback.current
+    val keyboardFocusRequester = remember { FocusRequester() }
+
     var enteredPin by remember { mutableStateOf("") }
     var firstSetupPin by remember { mutableStateOf("") }
     var setupStep by remember { mutableStateOf(SetupStep.CREATE) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var localSuccess by remember { mutableStateOf(false) }
     var shakeTrigger by remember { mutableIntStateOf(0) }
     var showForgotDialog by remember { mutableStateOf(false) }
     var isReauthing by remember { mutableStateOf(false) }
 
     val isSetupMode = pinState is PinSecurityState.NeedsSetup
+    val isUnlocked = pinState is PinSecurityState.Unlocked || localSuccess
     val lockedState = pinState as? PinSecurityState.Locked
     val lockoutRemainingSeconds = lockedState?.lockoutRemainingSeconds ?: 0L
     val isLockedOut = lockoutRemainingSeconds > 0L
+
+    var lockoutBaselineSeconds by remember(isLockedOut) {
+        mutableLongStateOf(lockoutRemainingSeconds.coerceAtLeast(1L))
+    }
+    LaunchedEffect(lockoutRemainingSeconds, isLockedOut) {
+        if (isLockedOut && lockoutRemainingSeconds > lockoutBaselineSeconds) {
+            lockoutBaselineSeconds = lockoutRemainingSeconds
+        }
+    }
 
     LaunchedEffect(pinState) {
         if (pinState is PinSecurityState.NeedsSetup) {
             enteredPin = ""
             firstSetupPin = ""
+            localSuccess = false
             setupStep = SetupStep.CREATE
+        } else if (pinState is PinSecurityState.Locked) {
+            localSuccess = false
         }
     }
 
+    LaunchedEffect(Unit) {
+        runCatching { keyboardFocusRequester.requestFocus() }
+    }
+
     val effectiveError = localError ?: lockedState?.errorMessage
+    val keypadEnabled = pinState !is PinSecurityState.Loading &&
+        !isProcessing &&
+        !isReauthing &&
+        !isLockedOut &&
+        !isUnlocked
 
     fun handleDigit(digit: Char) {
-        if (isProcessing || isReauthing || isLockedOut || enteredPin.length >= 4) return
+        if (!keypadEnabled || enteredPin.length >= 4) return
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         localError = null
         val nextPin = enteredPin + digit
@@ -174,7 +194,8 @@ fun PinLockScreen(
                                 shakeTrigger++
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             } else {
-                                enteredPin = ""
+                                localSuccess = true
+                                enteredPin = "••••"
                                 firstSetupPin = ""
                             }
                         }
@@ -182,360 +203,419 @@ fun PinLockScreen(
                 }
             } else {
                 onVerifyPin(nextPin) { result ->
-                    enteredPin = ""
                     if (result is PinActionResult.Failure) {
+                        enteredPin = ""
                         localError = result.message
                         shakeTrigger++
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    } else {
+                        localSuccess = true
                     }
                 }
             }
         }
     }
 
+    fun handleBackspace() {
+        if (!keypadEnabled || enteredPin.isEmpty()) return
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        enteredPin = enteredPin.dropLast(1)
+    }
+
+    fun handleClear() {
+        if (!keypadEnabled) return
+        localError = null
+        enteredPin = ""
+    }
+
+    val emblemMode = when {
+        isUnlocked -> PinEmblemMode.UNLOCKED
+        isLockedOut -> PinEmblemMode.LOCKOUT
+        isSetupMode -> PinEmblemMode.SETUP
+        else -> PinEmblemMode.LOCKED
+    }
+
+    val headlineText = when {
+        pinState is PinSecurityState.Loading -> "Securing Workspace"
+        isUnlocked -> "Workspace Unlocked"
+        isSetupMode && setupStep == SetupStep.CREATE -> "Create Security PIN"
+        isSetupMode && setupStep == SetupStep.CONFIRM -> "Confirm Security PIN"
+        isLockedOut -> "PIN Entry Locked"
+        else -> "Unlock Workspace"
+    }
+
+    val subtitleText = when {
+        pinState is PinSecurityState.Loading ->
+            "Preparing encrypted session protection..."
+        isUnlocked ->
+            "Identity verified. Opening your Crochet Craft workspace."
+        isSetupMode && setupStep == SetupStep.CREATE ->
+            "Choose a personal 4-digit PIN to protect launch and idle sessions."
+        isSetupMode && setupStep == SetupStep.CONFIRM ->
+            "Re-enter the same 4 digits to activate lock protection."
+        isLockedOut ->
+            "Temporarily paused after multiple incorrect attempts. Wait for the timer or verify with Google."
+        else ->
+            "Enter your 4-digit PIN to continue."
+    }
+
+    val cleanDisplayName = userDisplayName.ifBlank { "Signed-In User" }
+    val avatarInitials = remember(cleanDisplayName) {
+        cleanDisplayName
+            .trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercaseChar().toString() }
+            .ifBlank { "U" }
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxSize()
+            .focusRequester(keyboardFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                handlePinKeyEvent(
+                    event = keyEvent,
+                    enabled = keypadEnabled,
+                    onDigit = ::handleDigit,
+                    onBackspace = ::handleBackspace,
+                    onClear = ::handleClear
+                )
+            }
             .testTag("pin_lock_screen"),
         color = MaterialTheme.colorScheme.background
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.background,
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f),
-                            MaterialTheme.colorScheme.background
-                        )
-                    )
-                )
-                .safeDrawingPadding(),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
+        PinSecurityBackdrop {
+            BoxWithConstraints(
                 modifier = Modifier
-                    .widthIn(max = 420.dp)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .fillMaxSize()
+                    .safeDrawingPadding(),
+                contentAlignment = Alignment.Center
             ) {
-                // Header Security Pill
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Shield,
-                            contentDescription = "System security protection",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
+                val isWideOrLandscape = maxWidth >= 680.dp || (maxWidth > maxHeight && maxWidth >= 540.dp)
+                val isCompactHeight = maxHeight < 640.dp
+                val isVeryNarrow = maxWidth < 340.dp
+
+                val keypadMetrics = remember(maxWidth, maxHeight, isWideOrLandscape) {
+                    when {
+                        maxWidth >= 900.dp && maxHeight >= 680.dp -> KeypadMetrics(
+                            keySize = 68.dp,
+                            horizontalSpacing = 18.dp,
+                            verticalSpacing = 14.dp,
+                            digitFontSize = 23.sp,
+                            iconSize = 24.dp
                         )
-                        Text(
-                            text = "Crochet Craft Security Lock",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        isWideOrLandscape && maxHeight < 520.dp -> KeypadMetrics(
+                            keySize = 52.dp,
+                            horizontalSpacing = 14.dp,
+                            verticalSpacing = 8.dp,
+                            digitFontSize = 19.sp,
+                            iconSize = 20.dp
+                        )
+                        isCompactHeight || isVeryNarrow -> KeypadMetrics(
+                            keySize = 54.dp,
+                            horizontalSpacing = 14.dp,
+                            verticalSpacing = 9.dp,
+                            digitFontSize = 20.sp,
+                            iconSize = 21.dp
+                        )
+                        else -> KeypadMetrics(
+                            keySize = 62.dp,
+                            horizontalSpacing = 18.dp,
+                            verticalSpacing = 12.dp,
+                            digitFontSize = 22.sp,
+                            iconSize = 23.dp
                         )
                     }
                 }
 
-                // Active Identity & Highlighted Role Card (email hidden for privacy & cleaner focus)
-                val cleanDisplayName = userDisplayName.ifBlank { "Signed-In User" }
-                val avatarInitials = remember(cleanDisplayName) {
-                    cleanDisplayName
-                        .trim()
-                        .split(Regex("\\s+"))
-                        .filter { it.isNotBlank() }
-                        .take(2)
-                        .joinToString("") { it.first().uppercaseChar().toString() }
-                        .ifBlank { "U" }
-                }
-                val identityGradient = Brush.horizontalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        MaterialTheme.colorScheme.surface
-                    )
-                )
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                    tonalElevation = 1.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pin_identity_card")
-                ) {
+                if (isWideOrLandscape) {
                     Row(
                         modifier = Modifier
+                            .widthIn(max = 920.dp)
                             .fillMaxWidth()
-                            .background(identityGradient)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(horizontal = 28.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(44.dp)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .widthIn(max = 400.dp)
+                                .verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.Start,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            SecurityBrandPill()
+
+                            PinIdentityCard(
+                                displayName = cleanDisplayName,
+                                avatarInitials = avatarInitials,
+                                roleLabel = roleLabel,
+                                compact = false
+                            )
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                MorphingLockEmblem(mode = emblemMode, size = 54.dp)
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = headlineText,
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.semantics { heading() }
+                                    )
+                                    Text(
+                                        text = subtitleText,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            PinStatusFeedbackBanner(
+                                isLockedOut = isLockedOut,
+                                lockoutRemainingSeconds = lockoutRemainingSeconds,
+                                lockoutTotalSeconds = lockoutBaselineSeconds,
+                                errorMessage = effectiveError,
+                                isSuccess = isUnlocked,
+                                failedAttempts = lockedState?.failedAttempts ?: 0,
+                                maxAttemptsPerTier = lockedState?.maxAttemptsPerTier ?: 5
+                            )
+
+                            PinUtilityActionsRow(
+                                isSetupMode = isSetupMode,
+                                setupStep = setupStep,
+                                isLoading = pinState is PinSecurityState.Loading,
+                                isBusy = isProcessing || isReauthing,
+                                centered = false,
+                                onStartOver = {
+                                    firstSetupPin = ""
+                                    enteredPin = ""
+                                    localError = null
+                                    setupStep = SetupStep.CREATE
+                                },
+                                onForgotPin = { showForgotDialog = true },
+                                onSignOutRequested = onSignOutRequested
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 3.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .widthIn(max = 390.dp)
+                                .shadow(
+                                    elevation = 14.dp,
+                                    shape = RoundedCornerShape(28.dp),
+                                    clip = false,
+                                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                    spotColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.24f)
+                                )
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                if (isSetupMode) {
+                                    PinStepProgressIndicator(
+                                        currentStep = if (setupStep == SetupStep.CREATE) 1 else 2,
+                                        totalSteps = 2,
+                                        stepLabel = if (setupStep == SetupStep.CREATE) "Create PIN" else "Confirm PIN"
+                                    )
+                                }
+
+                                if (pinState is PinSecurityState.Loading || isProcessing || isReauthing) {
+                                    Box(
+                                        modifier = Modifier.height(48.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(32.dp),
+                                            strokeWidth = 3.dp
+                                        )
+                                    }
+                                } else {
+                                    PinDotsIndicator(
+                                        filledCount = enteredPin.length,
+                                        isError = effectiveError != null || isLockedOut,
+                                        isSuccess = isUnlocked,
+                                        shakeTrigger = shakeTrigger
+                                    )
+                                }
+
+                                PinNumericKeypad(
+                                    enabled = keypadEnabled,
+                                    metrics = keypadMetrics,
+                                    onDigitClick = ::handleDigit,
+                                    onClearClick = ::handleClear,
+                                    onBackspaceClick = ::handleBackspace
+                                )
+
                                 Text(
-                                    text = avatarInitials,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimary
+                                    text = "Hardware keyboard & screen protection active",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 430.dp)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(
+                                horizontal = if (isVeryNarrow) 14.dp else 20.dp,
+                                vertical = if (isCompactHeight) 10.dp else 16.dp
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 10.dp else 14.dp)
+                    ) {
+                        SecurityBrandPill()
+
+                        PinIdentityCard(
+                            displayName = cleanDisplayName,
+                            avatarInitials = avatarInitials,
+                            roleLabel = roleLabel,
+                            compact = isCompactHeight
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .shadow(
+                                    elevation = 12.dp,
+                                    shape = RoundedCornerShape(28.dp),
+                                    clip = false,
+                                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                    spotColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.24f)
+                                )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(
+                                    horizontal = if (isVeryNarrow) 14.dp else 20.dp,
+                                    vertical = if (isCompactHeight) 16.dp else 20.dp
+                                ),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 10.dp else 14.dp)
+                            ) {
+                                MorphingLockEmblem(
+                                    mode = emblemMode,
+                                    size = if (isCompactHeight) 46.dp else 54.dp
+                                )
+
+                                AnimatedContent(
+                                    targetState = Triple(headlineText, subtitleText, setupStep),
+                                    transitionSpec = {
+                                        (fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 8 })
+                                            .togetherWith(fadeOut(tween(120)) + slideOutHorizontally(tween(120)) { -it / 8 })
+                                    },
+                                    label = "lock_header_transition"
+                                ) { (title, subtitle, _) ->
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = title,
+                                            style = if (isCompactHeight) {
+                                                MaterialTheme.typography.headlineSmall
+                                            } else {
+                                                MaterialTheme.typography.headlineMedium
+                                            },
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.semantics { heading() }
+                                        )
+                                        Text(
+                                            text = subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+
+                                if (isSetupMode) {
+                                    PinStepProgressIndicator(
+                                        currentStep = if (setupStep == SetupStep.CREATE) 1 else 2,
+                                        totalSteps = 2,
+                                        stepLabel = if (setupStep == SetupStep.CREATE) "Create PIN" else "Confirm PIN"
+                                    )
+                                }
+
+                                if (pinState is PinSecurityState.Loading || isProcessing || isReauthing) {
+                                    Box(
+                                        modifier = Modifier.height(46.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(30.dp),
+                                            strokeWidth = 3.dp
+                                        )
+                                    }
+                                } else {
+                                    PinDotsIndicator(
+                                        filledCount = enteredPin.length,
+                                        isError = effectiveError != null || isLockedOut,
+                                        isSuccess = isUnlocked,
+                                        shakeTrigger = shakeTrigger
+                                    )
+                                }
+
+                                PinStatusFeedbackBanner(
+                                    isLockedOut = isLockedOut,
+                                    lockoutRemainingSeconds = lockoutRemainingSeconds,
+                                    lockoutTotalSeconds = lockoutBaselineSeconds,
+                                    errorMessage = effectiveError,
+                                    isSuccess = isUnlocked,
+                                    failedAttempts = lockedState?.failedAttempts ?: 0,
+                                    maxAttemptsPerTier = lockedState?.maxAttemptsPerTier ?: 5
+                                )
+
+                                PinNumericKeypad(
+                                    enabled = keypadEnabled,
+                                    metrics = keypadMetrics,
+                                    onDigitClick = ::handleDigit,
+                                    onClearClick = ::handleClear,
+                                    onBackspaceClick = ::handleBackspace
                                 )
                             }
                         }
 
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = cleanDisplayName,
-                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.5.sp),
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("pin_user_display_name")
-                            )
-
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
-                                modifier = Modifier.testTag("pin_highlighted_role_badge")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AdminPanelSettings,
-                                        contentDescription = "Active role",
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = roleLabel.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.5.sp,
-                                            letterSpacing = 0.7.sp
-                                        ),
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Lock Icon & Title
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isLockedOut) {
-                            MaterialTheme.colorScheme.errorContainer
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (isLockedOut) {
-                                MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
-                            } else {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                            }
-                        ),
-                        modifier = Modifier.size(52.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isLockedOut) Icons.Default.Timer else Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = if (isLockedOut) {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                },
-                                modifier = Modifier.size(25.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = when {
-                            pinState is PinSecurityState.Loading -> "Securing Workspace..."
-                            isSetupMode && setupStep == SetupStep.CREATE -> "Create 4-Digit PIN"
-                            isSetupMode && setupStep == SetupStep.CONFIRM -> "Confirm 4-Digit PIN"
-                            isLockedOut -> "PIN Entry Locked"
-                            else -> "Enter 4-Digit PIN"
-                        },
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Text(
-                        text = when {
-                            isSetupMode && setupStep == SetupStep.CREATE ->
-                                "Set a personal 4-digit PIN required on launch and after inactivity."
-                            isSetupMode && setupStep == SetupStep.CONFIRM ->
-                                "Re-enter the same 4 digits to enable lock protection."
-                            isLockedOut ->
-                                "Too many failed attempts. Wait for the cooldown or verify with Google."
-                            else ->
-                                "Enter your 4-digit security PIN to unlock Crochet Craft."
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                if (pinState is PinSecurityState.Loading || isProcessing || isReauthing) {
-                    CircularProgressIndicator(modifier = Modifier.size(32.dp))
-                } else {
-                    PinDotsIndicator(
-                        filledCount = enteredPin.length,
-                        isError = effectiveError != null || isLockedOut,
-                        shakeTrigger = shakeTrigger
-                    )
-                }
-
-                // Error / Lockout / Attempts Info Banner
-                if (isLockedOut) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Try again in ${formatLockSeconds(lockoutRemainingSeconds)}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .testTag("pin_lockout_countdown")
-                        )
-                    }
-                } else if (!effectiveError.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = effectiveError,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                .testTag("pin_error_text")
-                        )
-                    }
-                } else if (lockedState != null && lockedState.failedAttempts > 0) {
-                    val left = lockedState.maxAttemptsPerTier - lockedState.failedAttempts
-                    Text(
-                        text = "$left attempts remaining before temporary lockout",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Spacer(modifier = Modifier.height(4.dp))
-                }
-
-                // Numeric Keypad
-                PinNumericKeypad(
-                    enabled = pinState !is PinSecurityState.Loading && !isProcessing && !isReauthing && !isLockedOut,
-                    onDigitClick = ::handleDigit,
-                    onClearClick = {
-                        localError = null
-                        enteredPin = ""
-                    },
-                    onBackspaceClick = {
-                        if (enteredPin.isNotEmpty()) {
-                            enteredPin = enteredPin.dropLast(1)
-                        }
-                    }
-                )
-
-                // Footer Utility Actions
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (isSetupMode && setupStep == SetupStep.CONFIRM) {
-                        TextButton(
-                            onClick = {
+                        PinUtilityActionsRow(
+                            isSetupMode = isSetupMode,
+                            setupStep = setupStep,
+                            isLoading = pinState is PinSecurityState.Loading,
+                            isBusy = isProcessing || isReauthing,
+                            centered = true,
+                            onStartOver = {
                                 firstSetupPin = ""
                                 enteredPin = ""
                                 localError = null
                                 setupStep = SetupStep.CREATE
                             },
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("pin_setup_start_over")
-                        ) {
-                            Text("Start Over")
-                        }
-                    } else if (!isSetupMode && pinState !is PinSecurityState.Loading) {
-                        TextButton(
-                            onClick = { showForgotDialog = true },
-                            enabled = !isReauthing && !isProcessing,
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("pin_forgot_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.LockReset,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Forgot PIN?")
-                        }
-                    }
-
-                    TextButton(
-                        onClick = onSignOutRequested,
-                        enabled = !isReauthing,
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("pin_sign_out_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            onForgotPin = { showForgotDialog = true },
+                            onSignOutRequested = onSignOutRequested
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Sign Out")
                     }
                 }
             }
@@ -545,10 +625,24 @@ fun PinLockScreen(
     if (showForgotDialog) {
         AlertDialog(
             onDismissRequest = { if (!isReauthing) showForgotDialog = false },
-            title = { Text("Reset Forgotten PIN") },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.LockReset,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(
+                    text = "Reset Forgotten PIN",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Text(
-                    "Verify your identity by signing in again with your linked Google account. Once verified, you can create a new 4-digit PIN."
+                    text = "Verify your identity by signing in again with your linked Google account. Once verified, you can create a new 4-digit PIN.",
+                    style = MaterialTheme.typography.bodyMedium
                 )
             },
             confirmButton = {
@@ -561,11 +655,13 @@ fun PinLockScreen(
                         onForgotPinVerifyGoogle { ok, errorMsg ->
                             isReauthing = false
                             if (!ok) {
-                                localError = errorMsg ?: "Google verification failed. Try again."
+                                localError = errorMsg ?: "Google verification failed. Please try again."
                             }
                         }
                     },
-                    modifier = Modifier.testTag("confirm_pin_reset_google_button")
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("confirm_pin_reset_google_button")
                 ) {
                     Text("Verify with Google")
                 }
@@ -573,12 +669,226 @@ fun PinLockScreen(
             dismissButton = {
                 TextButton(
                     enabled = !isReauthing,
-                    onClick = { showForgotDialog = false }
+                    onClick = { showForgotDialog = false },
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 ) {
                     Text("Cancel")
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun SecurityBrandPill() {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Shield,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = "CROCHET CRAFT • SECURITY LOCK",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    letterSpacing = 0.7.sp
+                ),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+    }
+}
+
+@Composable
+private fun PinIdentityCard(
+    displayName: String,
+    avatarInitials: String,
+    roleLabel: String,
+    compact: Boolean
+) {
+    val identityGradient = Brush.horizontalGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+            MaterialTheme.colorScheme.surface
+        )
+    )
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+        tonalElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 8.dp,
+                shape = RoundedCornerShape(18.dp),
+                clip = false,
+                ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                spotColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.22f)
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Signed in as $displayName, active role $roleLabel"
+            }
+            .testTag("pin_identity_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(identityGradient)
+                .padding(
+                    horizontal = 14.dp,
+                    vertical = if (compact) 8.dp else 11.dp
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                shadowElevation = 3.dp,
+                modifier = Modifier.size(if (compact) 38.dp else 44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = avatarInitials,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("pin_user_display_name")
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.testTag("pin_highlighted_role_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AdminPanelSettings,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = roleLabel.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                letterSpacing = 0.7.sp
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PinUtilityActionsRow(
+    isSetupMode: Boolean,
+    setupStep: SetupStep,
+    isLoading: Boolean,
+    isBusy: Boolean,
+    centered: Boolean,
+    onStartOver: () -> Unit,
+    onForgotPin: () -> Unit,
+    onSignOutRequested: () -> Unit
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (centered) {
+            Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
+        } else {
+            Arrangement.spacedBy(12.dp, Alignment.Start)
+        },
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (isSetupMode && setupStep == SetupStep.CONFIRM) {
+            TextButton(
+                onClick = onStartOver,
+                enabled = !isBusy,
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag("pin_setup_start_over")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("Start Over")
+            }
+        } else if (!isSetupMode && !isLoading) {
+            TextButton(
+                onClick = onForgotPin,
+                enabled = !isBusy,
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag("pin_forgot_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.LockReset,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("Forgot PIN?")
+            }
+        }
+
+        OutlinedButton(
+            onClick = onSignOutRequested,
+            enabled = !isBusy,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .testTag("pin_sign_out_button")
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Logout,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("Sign Out")
+        }
     }
 }
 
@@ -590,16 +900,24 @@ fun ChangePinDialog(
 ) {
     SecureWindowEffect()
     val haptic = LocalHapticFeedback.current
+    val dialogFocusRequester = remember { FocusRequester() }
 
     var step by remember { mutableStateOf(ChangePinStep.CURRENT) }
     var currentPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
     var entered by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var isSuccess by remember { mutableStateOf(false) }
     var shakeTrigger by remember { mutableIntStateOf(0) }
 
+    LaunchedEffect(Unit) {
+        runCatching { dialogFocusRequester.requestFocus() }
+    }
+
+    val keypadEnabled = !isSubmitting && !isSuccess
+
     fun handleDigit(digit: Char) {
-        if (isSubmitting || entered.length >= 4) return
+        if (!keypadEnabled || entered.length >= 4) return
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         errorMsg = null
         val next = entered + digit
@@ -636,7 +954,10 @@ fun ChangePinDialog(
                     } else {
                         onChangePin(currentPin, newPin, next) { result ->
                             when (result) {
-                                is PinActionResult.Success -> onDismiss()
+                                is PinActionResult.Success -> {
+                                    isSuccess = true
+                                    onDismiss()
+                                }
                                 is PinActionResult.Failure -> {
                                     errorMsg = result.message
                                     entered = ""
@@ -658,86 +979,140 @@ fun ChangePinDialog(
         }
     }
 
+    fun handleBackspace() {
+        if (!keypadEnabled || entered.isEmpty()) return
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        entered = entered.dropLast(1)
+    }
+
+    fun handleClear() {
+        if (!keypadEnabled) return
+        entered = ""
+        errorMsg = null
+    }
+
     Dialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
             modifier = Modifier
-                .padding(horizontal = 20.dp)
-                .widthIn(max = 400.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .widthIn(max = 420.dp)
                 .fillMaxWidth()
+                .focusRequester(dialogFocusRequester)
+                .focusable()
+                .onPreviewKeyEvent { keyEvent ->
+                    handlePinKeyEvent(
+                        event = keyEvent,
+                        enabled = keypadEnabled,
+                        onDigit = ::handleDigit,
+                        onBackspace = ::handleBackspace,
+                        onClear = ::handleClear
+                    )
+                }
                 .testTag("change_pin_dialog")
         ) {
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
+                    .padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                MorphingLockEmblem(
+                    mode = if (isSuccess) PinEmblemMode.UNLOCKED else PinEmblemMode.SETUP,
+                    size = 48.dp
+                )
+
                 Text(
                     text = when (step) {
-                        ChangePinStep.CURRENT -> "Enter Current PIN"
+                        ChangePinStep.CURRENT -> "Verify Current PIN"
                         ChangePinStep.NEW -> "Create New 4-Digit PIN"
                         ChangePinStep.CONFIRM -> "Confirm New 4-Digit PIN"
                     },
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() }
                 )
+
                 Text(
                     text = when (step) {
-                        ChangePinStep.CURRENT -> "Verify your existing 4-digit PIN first."
-                        ChangePinStep.NEW -> "Choose a strong 4-digit PIN (avoid 1234 or repeated digits)."
-                        ChangePinStep.CONFIRM -> "Re-enter the new 4 digits to update your PIN."
+                        ChangePinStep.CURRENT -> "Enter your existing 4-digit PIN to continue."
+                        ChangePinStep.NEW -> "Choose a unique 4-digit PIN that is hard to guess."
+                        ChangePinStep.CONFIRM -> "Re-enter the new 4 digits to update your security PIN."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
 
+                PinStepProgressIndicator(
+                    currentStep = when (step) {
+                        ChangePinStep.CURRENT -> 1
+                        ChangePinStep.NEW -> 2
+                        ChangePinStep.CONFIRM -> 3
+                    },
+                    totalSteps = 3,
+                    stepLabel = when (step) {
+                        ChangePinStep.CURRENT -> "Current"
+                        ChangePinStep.NEW -> "New PIN"
+                        ChangePinStep.CONFIRM -> "Confirm"
+                    }
+                )
+
                 if (isSubmitting) {
-                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    Box(
+                        modifier = Modifier.height(46.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                    }
                 } else {
                     PinDotsIndicator(
                         filledCount = entered.length,
                         isError = errorMsg != null,
+                        isSuccess = isSuccess,
                         shakeTrigger = shakeTrigger
                     )
                 }
 
                 if (!errorMsg.isNullOrBlank()) {
-                    Text(
-                        text = errorMsg.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center,
+                    PinStatusFeedbackBanner(
+                        isLockedOut = false,
+                        lockoutRemainingSeconds = 0L,
+                        lockoutTotalSeconds = 1L,
+                        errorMessage = errorMsg,
+                        isSuccess = false,
+                        failedAttempts = 0,
+                        maxAttemptsPerTier = 5,
                         modifier = Modifier.testTag("change_pin_error")
                     )
                 }
 
                 PinNumericKeypad(
-                    enabled = !isSubmitting,
+                    enabled = keypadEnabled,
+                    metrics = KeypadMetrics(
+                        keySize = 56.dp,
+                        horizontalSpacing = 14.dp,
+                        verticalSpacing = 10.dp,
+                        digitFontSize = 20.sp,
+                        iconSize = 21.dp
+                    ),
                     onDigitClick = ::handleDigit,
-                    onClearClick = {
-                        entered = ""
-                        errorMsg = null
-                    },
-                    onBackspaceClick = {
-                        if (entered.isNotEmpty()) {
-                            entered = entered.dropLast(1)
-                        }
-                    }
+                    onClearClick = ::handleClear,
+                    onBackspaceClick = ::handleBackspace
                 )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(
                         enabled = !isSubmitting && step != ChangePinStep.CURRENT,
@@ -747,223 +1122,22 @@ fun ChangePinDialog(
                             currentPin = ""
                             errorMsg = null
                             step = ChangePinStep.CURRENT
-                        }
+                        },
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     ) {
                         Text("Restart")
                     }
                     TextButton(
                         enabled = !isSubmitting,
                         onClick = onDismiss,
-                        modifier = Modifier.testTag("cancel_change_pin_button")
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("cancel_change_pin_button")
                     ) {
                         Text("Cancel")
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun PinDotsIndicator(
-    filledCount: Int,
-    isError: Boolean,
-    shakeTrigger: Int
-) {
-    val shakeOffset = remember { Animatable(0f) }
-
-    LaunchedEffect(shakeTrigger) {
-        if (shakeTrigger > 0) {
-            val offsets = listOf(-18f, 18f, -12f, 12f, -6f, 6f, 0f)
-            offsets.forEach { target ->
-                shakeOffset.animateTo(target, animationSpec = tween(durationMillis = 36))
-            }
-        }
-    }
-
-    Row(
-        modifier = Modifier
-            .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
-            .padding(vertical = 4.dp)
-            .semantics { contentDescription = "$filledCount of 4 PIN digits entered" },
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        repeat(4) { index ->
-            val filled = index < filledCount
-            val scale by animateFloatAsState(
-                targetValue = if (filled) 1.15f else 1.0f,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                label = "pin_dot_scale"
-            )
-            val fillColor by animateColorAsState(
-                targetValue = when {
-                    isError -> MaterialTheme.colorScheme.error
-                    filled -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.surfaceVariant
-                },
-                label = "pin_dot_color"
-            )
-            val borderColor by animateColorAsState(
-                targetValue = when {
-                    isError -> MaterialTheme.colorScheme.error
-                    filled -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                },
-                label = "pin_dot_border"
-            )
-            Box(
-                modifier = Modifier
-                    .size(18.dp)
-                    .scale(scale)
-                    .clip(CircleShape)
-                    .background(fillColor)
-                    .border(2.dp, borderColor, CircleShape)
-            )
-        }
-    }
-}
-
-@Composable
-private fun PinNumericKeypad(
-    enabled: Boolean,
-    onDigitClick: (Char) -> Unit,
-    onClearClick: () -> Unit,
-    onBackspaceClick: () -> Unit
-) {
-    val rows = listOf(
-        listOf('1', '2', '3'),
-        listOf('4', '5', '6'),
-        listOf('7', '8', '9')
-    )
-    Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        rows.forEach { rowDigits ->
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                rowDigits.forEach { digit ->
-                    PinDigitButton(
-                        digit = digit,
-                        enabled = enabled,
-                        onClick = { onDigitClick(digit) }
-                    )
-                }
-            }
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FilledTonalIconButton(
-                onClick = onClearClick,
-                enabled = enabled,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                modifier = Modifier
-                    .size(64.dp)
-                    .testTag("pin_key_clear")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Clear,
-                    contentDescription = "Clear PIN digits"
-                )
-            }
-
-            PinDigitButton(
-                digit = '0',
-                enabled = enabled,
-                onClick = { onDigitClick('0') }
-            )
-
-            FilledTonalIconButton(
-                onClick = onBackspaceClick,
-                enabled = enabled,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                modifier = Modifier
-                    .size(64.dp)
-                    .testTag("pin_key_backspace")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Backspace,
-                    contentDescription = "Delete last PIN digit"
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PinDigitButton(
-    digit: Char,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    FilledTonalIconButton(
-        onClick = onClick,
-        enabled = enabled,
-        colors = IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-        ),
-        modifier = Modifier
-            .size(64.dp)
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
-                shape = CircleShape
-            )
-            .testTag("pin_key_$digit")
-            .semantics { contentDescription = "PIN digit $digit" }
-    ) {
-        Text(
-            text = digit.toString(),
-            style = MaterialTheme.typography.headlineSmall,
-            fontFamily = JetBrainsMonoFontFamily,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-@Composable
-private fun SecureWindowEffect() {
-    val context = LocalContext.current
-    DisposableEffect(context) {
-        val window = context.findActivity()?.window
-        val hadSecureFlag = window?.let {
-            (it.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
-        } ?: false
-        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose {
-            if (!hadSecureFlag) {
-                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
-        }
-    }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
-
-fun formatLockSeconds(totalSeconds: Long): String {
-    val safe = totalSeconds.coerceAtLeast(0L)
-    val hrs = safe / 3600L
-    val mins = (safe % 3600L) / 60L
-    val secs = safe % 60L
-    return if (hrs > 0L) {
-        "${hrs}h ${mins.toString().padStart(2, '0')}m ${secs.toString().padStart(2, '0')}s"
-    } else {
-        "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
     }
 }

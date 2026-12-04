@@ -1,6 +1,18 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -62,6 +74,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -206,6 +219,26 @@ fun MainAppShell(currentUserId: String) {
     val isChildMode = activeChildSession != null || previewChildArtisan != null
     val isUnlocked = isActivated && pinSecurityState is PinSecurityState.Unlocked
 
+    var notificationPermissionRequested by rememberSaveable(currentUserId) { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Permission decision handled gracefully; notifications post only when granted.
+    }
+
+    LaunchedEffect(isUnlocked) {
+        if (isUnlocked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationPermissionRequested) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionRequested = true
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     LaunchedEffect(effectiveRole, currentTab, isActivated, isChildMode) {
         if (isActivated && !isChildMode) {
             val allowed = allowedTabsForRole(effectiveRole)
@@ -237,10 +270,14 @@ fun MainAppShell(currentUserId: String) {
         }
     }
 
+    var showExitDialog by remember { mutableStateOf(false) }
+
     if (isUnlocked && isPreviewChild) {
         BackHandler { viewModel.setPreviewChildArtisan(null) }
     } else if (isUnlocked && !isChildMode && currentTab != AppTab.DASHBOARD) {
         BackHandler { currentTab = AppTab.DASHBOARD }
+    } else if (isUnlocked) {
+        BackHandler { showExitDialog = true }
     }
 
     val userProfile = (userProfileState as? UiState.Success)?.data
@@ -335,39 +372,57 @@ fun MainAppShell(currentUserId: String) {
             }
 
             is ActivationSessionState.ActivatedMother,
-            is ActivationSessionState.ActivatedArtisan -> if (!isUnlocked) {
-                val lockRoleLabel = when {
-                    isChildMode -> "Artisan Child"
-                    else -> effectiveRole.displayName
-                }
-            PinLockScreen(
-                pinState = pinSecurityState,
-                userDisplayName = userProfile?.displayName?.ifBlank { null }
-                    ?: firebaseUser?.displayName.orEmpty(),
-                userEmail = userProfile?.email?.ifBlank { null }
-                    ?: firebaseUser?.email.orEmpty(),
-                roleLabel = lockRoleLabel,
-                isProcessing = isPinBusy,
-                onSetupPin = viewModel::setupPin,
-                onVerifyPin = viewModel::verifyPin,
-                onForgotPinVerifyGoogle = { onComplete ->
-                    reauthenticateCurrentUserWithGoogle(
-                        context = context,
-                        credentialManager = credentialManager,
-                        scope = scope,
-                        onReauthSuccess = {
-                            viewModel.resetPinAfterGoogleReauth()
-                            onComplete(true, null)
-                        },
-                        onReauthError = { msg ->
-                            onComplete(false, msg)
-                        }
-                    )
+            is ActivationSessionState.ActivatedArtisan -> AnimatedContent(
+                targetState = isUnlocked,
+                transitionSpec = {
+                    if (targetState) {
+                        (fadeIn(tween(durationMillis = 260, delayMillis = 50)) +
+                            scaleIn(initialScale = 0.975f, animationSpec = tween(260)))
+                            .togetherWith(
+                                fadeOut(tween(durationMillis = 200)) +
+                                    scaleOut(targetScale = 1.03f, animationSpec = tween(200))
+                            )
+                    } else {
+                        (fadeIn(tween(durationMillis = 220)) +
+                            scaleIn(initialScale = 0.985f, animationSpec = tween(220)))
+                            .togetherWith(fadeOut(tween(durationMillis = 160)))
+                    }
                 },
-                onSignOutRequested = { showSignOutDialog = true }
-            )
-        } else {
-            BoxWithConstraints(
+                label = "pin_unlock_transition"
+            ) { unlockedNow ->
+                if (!unlockedNow) {
+                    val lockRoleLabel = when {
+                        isChildMode -> "Artisan Child"
+                        else -> effectiveRole.displayName
+                    }
+                    PinLockScreen(
+                        pinState = pinSecurityState,
+                        userDisplayName = userProfile?.displayName?.ifBlank { null }
+                            ?: firebaseUser?.displayName.orEmpty(),
+                        userEmail = userProfile?.email?.ifBlank { null }
+                            ?: firebaseUser?.email.orEmpty(),
+                        roleLabel = lockRoleLabel,
+                        isProcessing = isPinBusy,
+                        onSetupPin = viewModel::setupPin,
+                        onVerifyPin = viewModel::verifyPin,
+                        onForgotPinVerifyGoogle = { onComplete ->
+                            reauthenticateCurrentUserWithGoogle(
+                                context = context,
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                onReauthSuccess = {
+                                    viewModel.resetPinAfterGoogleReauth()
+                                    onComplete(true, null)
+                                },
+                                onReauthError = { msg ->
+                                    onComplete(false, msg)
+                                }
+                            )
+                        },
+                        onSignOutRequested = { showSignOutDialog = true }
+                    )
+                } else {
+                    BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(viewModel) {
@@ -745,8 +800,9 @@ fun MainAppShell(currentUserId: String) {
                     }
                 }
             }
-        }
-        }
+            }
+            }
+            }
         }
 
         if (showBirthdayPopup) {
@@ -782,6 +838,20 @@ fun MainAppShell(currentUserId: String) {
                     signOutUser(credentialManager, scope)
                 },
                 onDismiss = { showSignOutDialog = false }
+            )
+        }
+
+        if (showExitDialog) {
+            ConfirmationDialog(
+                title = "Exit App",
+                message = "Are you sure you want to exit Crochet Craft?",
+                confirmLabel = "Exit",
+                isDestructive = true,
+                onConfirm = {
+                    showExitDialog = false
+                    (context as? android.app.Activity)?.finish()
+                },
+                onDismiss = { showExitDialog = false }
             )
         }
     }

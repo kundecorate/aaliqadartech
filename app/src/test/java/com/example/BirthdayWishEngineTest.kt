@@ -310,11 +310,11 @@ class BirthdayWishEngineTest {
         assertEquals("Batul Mustafa Bharmal", wish.celebrantName)
         assertEquals("Salgirah Mubarak! ", wish.prefix)
         assertEquals(
-            " Khuda Ta'ala tamne Syedna Aali Qadar Mufaddal Saifuddin Aaqa (TUS) na saya ma tamne hamesha sehat, afiyat, ane lambi umar ata kare. Aamin.",
+            " Khuda Ta'ala Syedna Aali Qadar Mufaddal Saifuddin Aaqa (TUS) na saya ma tamne hamesha sehat, afiyat, ane lambi umar ata kare.\nAne HAPPY THREADS nu kaam karvani yaari ane taufiq aape.\n Aamin.",
             wish.suffix
         )
         assertEquals(
-            "Salgirah Mubarak! Batul Mustafa Bharmal Khuda Ta'ala tamne Syedna Aali Qadar Mufaddal Saifuddin Aaqa (TUS) na saya ma tamne hamesha sehat, afiyat, ane lambi umar ata kare. Aamin.",
+            "Salgirah Mubarak! Batul Mustafa Bharmal Khuda Ta'ala Syedna Aali Qadar Mufaddal Saifuddin Aaqa (TUS) na saya ma tamne hamesha sehat, afiyat, ane lambi umar ata kare.\nAne HAPPY THREADS nu kaam karvani yaari ane taufiq aape.\n Aamin.",
             wish.fullText
         )
     }

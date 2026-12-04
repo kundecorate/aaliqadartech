@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -55,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,10 +76,10 @@ import com.example.model.Validators
 import com.example.model.formatDate
 import com.example.model.formatInr
 import com.example.model.startOfDayMillis
+import com.example.ui.components.CollapsibleSectionCapsule
 import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.components.FormHeaderBanner
 import com.example.ui.components.FormSectionHeader
 import com.example.ui.components.MediaPickerField
 import com.example.ui.components.RoleRestrictedBanner
@@ -156,6 +156,8 @@ fun DispatchScreen(
     var showValidation by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
     var deletingDispatch by remember { mutableStateOf<OrderDispatch?>(null) }
+    var recordDispatchExpanded by rememberSaveable { mutableStateOf(false) }
+    var dispatchListExpanded by rememberSaveable { mutableStateOf(false) }
 
     val receiptLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -189,28 +191,25 @@ fun DispatchScreen(
             }
 
             if (canDispatch) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                item(key = "record_order_dispatch_capsule") {
+                    CollapsibleSectionCapsule(
+                        title = "Record Order Dispatch",
+                        subtitle = if (eligibleArtisans.isEmpty()) {
+                            "No pending artisan orders ready to dispatch"
+                        } else {
+                            "Tap to expand and record a new dispatch bundle"
+                        },
+                        icon = Icons.Default.LocalShipping,
+                        expanded = recordDispatchExpanded,
+                        onToggle = { recordDispatchExpanded = !recordDispatchExpanded },
+                        headerTestTag = "record_order_dispatch_capsule_header",
+                        badgeText = if (eligibleArtisans.isNotEmpty()) "${eligibleArtisans.size} ready" else null,
+                        modifier = Modifier.testTag("record_order_dispatch_capsule")
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            FormHeaderBanner(
-                                title = "Record Order Dispatch",
-                                icon = {
-                                    Icon(
-                                        imageVector = Icons.Default.LocalShipping,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            )
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
                                 // Group 1: Dispatch Details
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
@@ -745,34 +744,42 @@ fun DispatchScreen(
                                 ) {
                                     Text("Submit Dispatch", fontWeight = FontWeight.SemiBold)
                                 }
-                            }
                         }
                     }
                 }
             }
 
-            item {
-                Text("Dispatch History (${dispatches.size})", style = MaterialTheme.typography.titleMedium)
-            }
-
-            if (dispatches.isEmpty()) {
-                item {
-                    EmptyStateCard(
-                        title = "No Dispatches Recorded",
-                        subtitle = "Recorded dispatch bundles will appear here with city, weight, receipt, and balance updates."
-                    )
-                }
-            } else {
-                items(dispatches, key = { "${it.userId}:${it.id}" }) { dispatch ->
-                    val recordedBy = formatRecordedByLabel(
-                        dispatch.recordedByName, dispatch.recordedByRole, dispatch.recordedByUid, dispatch.userId, usersById
-                    )
-                    DispatchHistoryCard(
-                        dispatch = dispatch,
-                        recordedByLabel = recordedBy,
-                        canDelete = canDelete,
-                        onDelete = { deletingDispatch = dispatch }
-                    )
+            item(key = "dispatch_list_capsule") {
+                CollapsibleSectionCapsule(
+                    title = "Dispatch List",
+                    subtitle = if (dispatches.isEmpty()) "No dispatches recorded yet" else "Tap to expand or collapse dispatch records",
+                    icon = Icons.Default.LocalShipping,
+                    expanded = dispatchListExpanded,
+                    onToggle = { dispatchListExpanded = !dispatchListExpanded },
+                    headerTestTag = "dispatch_list_capsule_header",
+                    badgeText = "${dispatches.size}",
+                    modifier = Modifier.testTag("dispatch_list_capsule")
+                ) {
+                    if (dispatches.isEmpty()) {
+                        EmptyStateCard(
+                            title = "No Dispatches Recorded",
+                            subtitle = "Recorded dispatch bundles will appear here with city, weight, receipt, and balance updates."
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            dispatches.forEach { dispatch ->
+                                val recordedBy = formatRecordedByLabel(
+                                    dispatch.recordedByName, dispatch.recordedByRole, dispatch.recordedByUid, dispatch.userId, usersById
+                                )
+                                DispatchHistoryCard(
+                                    dispatch = dispatch,
+                                    recordedByLabel = recordedBy,
+                                    canDelete = canDelete,
+                                    onDelete = { deletingDispatch = dispatch }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -842,7 +849,8 @@ private fun DispatchHistoryCard(
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(

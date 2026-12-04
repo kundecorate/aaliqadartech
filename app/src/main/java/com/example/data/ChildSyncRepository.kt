@@ -24,12 +24,15 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -92,7 +95,8 @@ class ChildSyncRepository(
         require(childUid.isNotBlank()) { "Authenticated UID required" }
         val path = "artisan_sessions/$childUid"
         emitAll(
-            sessionsCol.document(childUid).snapshots()
+            sessionsCol.document(childUid).snapshots(MetadataChanges.INCLUDE)
+                .filter { snap -> !(snap.exists() && snap.metadata.hasPendingWrites()) }
                 .map { snap ->
                     if (snap.exists()) {
                         snap.toObject(ArtisanChildSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -304,7 +308,59 @@ class ChildSyncRepository(
             require(cleanCode.matches(Regex("^CC[A-Z0-9]{6,10}$"))) {
                 "Enter a valid Activation Code (e.g. CC4K9M2P)"
             }
-            val linkSnap = linkCodesCol.document(cleanCode).get().await()
+
+            val existingUserProfile = try {
+                userDoc(childUid).get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    throw IllegalStateException("Internet connection required to verify and activate your code.", e)
+                }
+                null
+            } catch (_: Exception) {
+                null
+            }
+            if (existingUserProfile?.exists() == true) {
+                throw IllegalStateException(
+                    "This Google account is already registered as a Mother Team user and cannot pair as an Artisan Child device."
+                )
+            }
+
+            val now = System.currentTimeMillis()
+            val attemptRef = db.collection("activation_attempts").document(childUid)
+            val attemptSnap = try {
+                attemptRef.get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    throw IllegalStateException("Internet connection required to verify and activate your code.", e)
+                }
+                try {
+                    attemptRef.get().await()
+                } catch (_: Exception) {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+            val lockedUntil = attemptSnap?.getLong("lockedUntilMillis") ?: 0L
+            if (lockedUntil > now) {
+                val remSec = ((lockedUntil - now) / 1000L).coerceAtLeast(1L)
+                throw IllegalStateException("Too many failed attempts. Please wait ${remSec}s before trying again.")
+            }
+
+            val linkSnap = try {
+                linkCodesCol.document(cleanCode).get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    throw IllegalStateException("Internet connection required to verify and activate your code.", e)
+                }
+                throw e
+            }
             val link = linkSnap.toObject(ArtisanLinkCode::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 ?: throw IllegalArgumentException("Activation code not found. Check the code with your Admin or Coordinator.")
             require(link.active) { "This Artisan activation code has been revoked or rotated." }
@@ -325,12 +381,7 @@ class ChildSyncRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            val attemptRef = db.collection("activation_attempts").document(childUid)
-            val attemptExists = try {
-                attemptRef.get().await().exists()
-            } catch (_: Exception) {
-                false
-            }
+            val attemptExists = attemptSnap?.exists() == true
             val batch = db.batch()
             if (link.claimedByUid != childUid) {
                 batch.update(
@@ -371,10 +422,12 @@ class ChildSyncRepository(
             throw e
         } catch (e: FirebaseFirestoreException) {
             logSyncError(e, "PAIR_CHILD", path)
-            val msg = if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                "Permission denied. Please verify your activation code or wait for your lockout cooldown to expire."
-            } else {
-                e.localizedMessage ?: "Failed to verify activation code."
+            val msg = when (e.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    "Permission denied. Please verify your activation code or wait for your lockout cooldown to expire."
+                FirebaseFirestoreException.Code.UNAVAILABLE ->
+                    "Internet connection required to verify and activate your code."
+                else -> e.localizedMessage ?: "Failed to verify activation code."
             }
             Result.failure(IllegalArgumentException(msg, e))
         } catch (e: Exception) {
