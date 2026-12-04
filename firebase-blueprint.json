@@ -76,6 +76,7 @@
         "artisanName": { "type": "string", "description": "Artisan full name." },
         "mobileNo": { "type": "string", "description": "10-digit mobile number." },
         "dobMillis": { "type": "integer", "description": "Optional Artisan date of birth in UTC-midnight epoch milliseconds." },
+        "warasMillis": { "type": "integer", "description": "Optional Artisan Waras date in UTC-midnight epoch milliseconds." },
         "itsNo": { "type": "string", "description": "Foundation ITS identifier." },
         "panNo": { "type": "string", "description": "PAN number matching ^[A-Z]{5}[0-9]{4}[A-Z]$." },
         "aadharNumber": { "type": "string", "description": "12-digit numeric Aadhar number matching ^[0-9]{12}$." },
@@ -301,6 +302,26 @@
       },
       "required": ["userId", "toyId", "toyName", "toyCode", "categoryName", "toyQuantity", "items", "totalCumulativeGrams", "calculatedAtMillis", "createdAt", "updatedAt"]
     },
+    "HtOfficePayment": {
+      "title": "HtOfficePayment",
+      "description": "Payment record imported from an HT Office remittance PDF and referenced to an Artisan via Bank Account Number.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner user ID." },
+        "mouze": { "type": "string", "description": "Optional Mouze / center name from PDF header." },
+        "refId": { "type": "string", "description": "Payment Reference ID from PDF." },
+        "artisanName": { "type": "string", "description": "Recipient artisan name from PDF." },
+        "accountNo": { "type": "string", "description": "Artisan Bank A/C Number as read from PDF." },
+        "accountNoNormalized": { "type": "string", "description": "Normalized uppercase alphanumeric A/C Number for referencing Artisan.accountNo." },
+        "artisanId": { "type": "string", "description": "Resolved Artisan document ID matched by Bank A/C Number (empty if unmatched)." },
+        "paymentDateText": { "type": "string", "description": "Original date string from PDF." },
+        "paymentDateMillis": { "type": "integer", "description": "Parsed UTC-midnight payment date in epoch milliseconds for descending sort." },
+        "amount": { "type": "number", "description": "Payment amount received (Sum of Amount > 0)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "refId", "artisanName", "accountNo", "accountNoNormalized", "artisanId", "paymentDateText", "paymentDateMillis", "amount", "createdAt", "updatedAt"]
+    },
     "RoleActivationCode": {
       "title": "RoleActivationCode",
       "description": "SHA-256 hashed single-use Admin-issued activation code for onboarding Admin, Order Manager, or Dispatcher accounts.",
@@ -406,6 +427,10 @@
     "/users/{userId}/material_calculations/{calculationId}": {
       "schema": { "$ref": "#/entities/MaterialCalculationRecord" },
       "description": "Saved BOM material calculation records with cumulative totals, divisors, results, and timestamp."
+    },
+    "/users/{userId}/ht_office_payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/HtOfficePayment" },
+      "description": "Imported HT Office payment records referenced to Artisans by Bank A/C Number with deterministic duplicate prevention."
     }
   }
 }

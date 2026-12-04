@@ -965,6 +965,7 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = capsuleBorder,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                     modifier = Modifier.testTag("settings_about_card")
                 ) {
                     Column(
@@ -1474,6 +1475,7 @@ private fun CollapsibleSettingsCapsule(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = capsuleBorder,
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag(cardTestTag)

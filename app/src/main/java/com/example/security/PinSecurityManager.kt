@@ -10,7 +10,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
@@ -24,6 +23,7 @@ object PinHasher {
     const val DEFAULT_ITERATIONS = 310_000
     private const val SALT_BYTES = 16
     private const val KEY_BITS = 256
+    private const val BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
     private val FOUR_DIGIT_REGEX = Regex("^\\d{4}$")
 
@@ -56,8 +56,8 @@ object PinHasher {
         val salt = ByteArray(SALT_BYTES)
         random.nextBytes(salt)
         val derived = deriveKey(pin.toCharArray(), salt, iterations)
-        val saltB64 = Base64.getEncoder().encodeToString(salt)
-        val hashB64 = Base64.getEncoder().encodeToString(derived)
+        val saltB64 = encodeBase64(salt)
+        val hashB64 = encodeBase64(derived)
         derived.fill(0)
         return "$FORMAT_VERSION$$iterations$$saltB64$$hashB64"
     }
@@ -68,8 +68,8 @@ object PinHasher {
         if (parts.size != 4 || parts[0] != FORMAT_VERSION) return false
         val iterations = parts[1].toIntOrNull()?.takeIf { it in 10_000..1_000_000 } ?: return false
         return try {
-            val salt = Base64.getDecoder().decode(parts[2])
-            val expectedHash = Base64.getDecoder().decode(parts[3])
+            val salt = decodeBase64(parts[2])
+            val expectedHash = decodeBase64(parts[3])
             val candidateHash = deriveKey(pin.toCharArray(), salt, iterations)
             val matches = MessageDigest.isEqual(expectedHash, candidateHash)
             candidateHash.fill(0)
@@ -77,6 +77,65 @@ object PinHasher {
         } catch (_: IllegalArgumentException) {
             false
         }
+    }
+
+    private fun encodeBase64(input: ByteArray): String {
+        if (input.isEmpty()) return ""
+        val out = StringBuilder(((input.size + 2) / 3) * 4)
+        var i = 0
+        while (i < input.size) {
+            val b0 = input[i].toInt() and 0xFF
+            val hasB1 = i + 1 < input.size
+            val hasB2 = i + 2 < input.size
+            val b1 = if (hasB1) input[i + 1].toInt() and 0xFF else 0
+            val b2 = if (hasB2) input[i + 2].toInt() and 0xFF else 0
+            val triplet = (b0 shl 16) or (b1 shl 8) or b2
+            out.append(BASE64_ALPHABET[(triplet ushr 18) and 0x3F])
+            out.append(BASE64_ALPHABET[(triplet ushr 12) and 0x3F])
+            out.append(if (hasB1) BASE64_ALPHABET[(triplet ushr 6) and 0x3F] else '=')
+            out.append(if (hasB2) BASE64_ALPHABET[triplet and 0x3F] else '=')
+            i += 3
+        }
+        return out.toString()
+    }
+
+    private fun decodeBase64(encoded: String): ByteArray {
+        val clean = encoded.trim()
+        if (clean.isEmpty()) return ByteArray(0)
+        if (clean.length % 4 != 0) throw IllegalArgumentException("Invalid Base64 length")
+        val padding = when {
+            clean.endsWith("==") -> 2
+            clean.endsWith("=") -> 1
+            else -> 0
+        }
+        val outLen = (clean.length / 4) * 3 - padding
+        val out = ByteArray(outLen)
+        var outIdx = 0
+        var i = 0
+        while (i < clean.length) {
+            val c0 = decodeBase64Char(clean[i])
+            val c1 = decodeBase64Char(clean[i + 1])
+            val isPad2 = clean[i + 2] == '='
+            val isPad3 = clean[i + 3] == '='
+            val c2 = if (isPad2) 0 else decodeBase64Char(clean[i + 2])
+            val c3 = if (isPad3) 0 else decodeBase64Char(clean[i + 3])
+            if (isPad2 && !isPad3) throw IllegalArgumentException("Invalid Base64 padding")
+            val triplet = (c0 shl 18) or (c1 shl 12) or (c2 shl 6) or c3
+            if (outIdx < outLen) out[outIdx++] = ((triplet ushr 16) and 0xFF).toByte()
+            if (!isPad2 && outIdx < outLen) out[outIdx++] = ((triplet ushr 8) and 0xFF).toByte()
+            if (!isPad3 && outIdx < outLen) out[outIdx++] = (triplet and 0xFF).toByte()
+            i += 4
+        }
+        return out
+    }
+
+    private fun decodeBase64Char(ch: Char): Int = when (ch) {
+        in 'A'..'Z' -> ch - 'A'
+        in 'a'..'z' -> ch - 'a' + 26
+        in '0'..'9' -> ch - '0' + 52
+        '+' -> 62
+        '/' -> 63
+        else -> throw IllegalArgumentException("Invalid Base64 char: $ch")
     }
 
     private fun deriveKey(chars: CharArray, salt: ByteArray, iterations: Int): ByteArray {

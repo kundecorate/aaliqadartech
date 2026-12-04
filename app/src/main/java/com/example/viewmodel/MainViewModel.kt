@@ -12,7 +12,11 @@ import com.example.data.BackupRestoreRepository
 import com.example.data.ChildSyncRepository
 import com.example.data.CrochetCraftRepository
 import com.example.data.DispatchEntryDraft
+import com.example.data.ExtractedPdfPaymentDocument
+import com.example.data.ExtractedPdfPaymentRow
+import com.example.data.HtOfficePaymentDraft
 import com.example.data.NetworkStatusObserver
+import com.example.data.PdfBoxPaymentExtractor
 import com.example.data.PhotoSyncCodec
 import com.example.data.RestoreMode
 import com.example.data.ThemePreferences
@@ -26,6 +30,8 @@ import com.example.model.ArtisanScheduleConfig
 import com.example.model.CollectionVerificationStatus
 import com.example.model.DispatchCalendarEngine
 import com.example.model.DispatchReminder
+import com.example.model.HtOfficePayment
+import com.example.model.HtOfficePaymentUtils
 import com.example.model.MaterialCalculationLineItem
 import com.example.model.MaterialCalculationRecord
 import com.example.model.MaterialItem
@@ -115,6 +121,19 @@ data class ReportFilterState(
     val customEndMillis: Long? = null
 )
 
+sealed interface PdfImportUiState {
+    data object Idle : PdfImportUiState
+    data class Parsing(val fileName: String) : PdfImportUiState
+    data class Loaded(
+        val document: ExtractedPdfPaymentDocument,
+        val selectedRowIds: Set<String>,
+        val preferDayFirstDate: Boolean = true,
+        val isSaving: Boolean = false,
+        val lastSaveSummary: String? = null
+    ) : PdfImportUiState
+    data class Error(val message: String) : PdfImportUiState
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(
     private val repository: CrochetCraftRepository,
@@ -136,6 +155,10 @@ class MainViewModel(
 
     private val submissionNotificationTracker = SubmissionNotificationTracker()
     private val submissionNotificationHelper = appContext?.let { SubmissionNotificationHelper(it) }
+    private val pdfExtractor: PdfBoxPaymentExtractor? by lazy {
+        appContext?.let { PdfBoxPaymentExtractor(it) }
+    }
+    private var lastLoadedPdfUri: Uri? = null
 
     val pinSecurityState: StateFlow<PinSecurityState> = pinSecurityCoordinator.state
     val activationLockoutState: StateFlow<ActivationLockoutSnapshot> = activationRateLimiter.state
@@ -367,6 +390,9 @@ class MainViewModel(
     val materialCalculationsState: StateFlow<UiState<List<MaterialCalculationRecord>>> =
         observeMotherScopedList("material_calculations", repository::observeAllMaterialCalculations, repository::observeMaterialCalculations)
 
+    val htOfficePaymentsState: StateFlow<UiState<List<HtOfficePayment>>> =
+        observeMotherScopedList("ht_office_payments", repository::observeAllHtOfficePayments, repository::observeHtOfficePayments)
+
     val childSessionsState: StateFlow<UiState<List<ArtisanChildSession>>> =
         observeMotherScopedList("child_sessions", childSyncRepository::observeAllChildSessions, childSyncRepository::observeMotherChildSessions)
 
@@ -451,6 +477,15 @@ class MainViewModel(
         .flatMapLatest { session ->
             if (session == null) flowOf(emptyList())
             else childSyncRepository.observeChildDispatchReminders(session.motherUid, session.artisanId)
+                .retryOnTransientFirestoreError()
+                .catch { emit(emptyList()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val childHtOfficePayments: StateFlow<List<HtOfficePayment>> = activeChildSession
+        .flatMapLatest { session ->
+            if (session == null) flowOf(emptyList())
+            else childSyncRepository.observeChildHtOfficePayments(session.motherUid, session.artisanId)
                 .retryOnTransientFirestoreError()
                 .catch { emit(emptyList()) }
         }
@@ -613,6 +648,9 @@ class MainViewModel(
 
     private val _lastBackupStatusMessage = MutableStateFlow<String?>(null)
     val lastBackupStatusMessage: StateFlow<String?> = _lastBackupStatusMessage.asStateFlow()
+
+    private val _pdfImportState = MutableStateFlow<PdfImportUiState>(PdfImportUiState.Idle)
+    val pdfImportState: StateFlow<PdfImportUiState> = _pdfImportState.asStateFlow()
 
     init {
         val currentUser = currentFirebaseUserOrNull()
@@ -2113,6 +2151,176 @@ class MainViewModel(
                     _lastBackupStatusMessage.value = msg
                     _feedbackMessage.value = msg
                 }
+            )
+        }
+    }
+
+    // --- HT Office Payment PDF Import & Persistence ---
+
+    fun loadPaymentPdf(uri: Uri, preferDayFirstDate: Boolean = true) {
+        if (!effectiveRole.value.canManageMasterData()) {
+            _feedbackMessage.value = "Only Admin or Order Manager can import HT Office payment PDFs."
+            return
+        }
+        val extractor = pdfExtractor ?: run {
+            _pdfImportState.value = PdfImportUiState.Error("PDF reader is unavailable on this device.")
+            return
+        }
+        lastLoadedPdfUri = uri
+        viewModelScope.launch {
+            _pdfImportState.value = PdfImportUiState.Parsing(uri.lastPathSegment ?: "payment_report.pdf")
+            val result = extractor.extractFromUri(uri = uri, preferDayFirstDate = preferDayFirstDate)
+            result.fold(
+                onSuccess = { doc ->
+                    val existingKeys = ((htOfficePaymentsState.value as? UiState.Success)?.data.orEmpty())
+                        .map { HtOfficePaymentUtils.dedupKey(it.refId, it.accountNo) }
+                        .toSet()
+                    val seenPdfKeys = mutableSetOf<String>()
+                    val defaultSelectedIds = buildSet {
+                        for (row in doc.rows) {
+                            if (!row.isValid) continue
+                            val key = HtOfficePaymentUtils.dedupKey(row.refId, row.accountNo)
+                            if (key !in existingKeys && seenPdfKeys.add(key)) {
+                                add(row.rowId)
+                            }
+                        }
+                    }
+                    _pdfImportState.value = PdfImportUiState.Loaded(
+                        document = doc,
+                        selectedRowIds = defaultSelectedIds,
+                        preferDayFirstDate = preferDayFirstDate
+                    )
+                    if (doc.rows.isEmpty()) {
+                        _feedbackMessage.value = "No table rows matching Ref ID, Name, A/C Number, Date, and Amount were found in ${doc.fileName}."
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.localizedMessage ?: "Failed to read PDF document."
+                    _pdfImportState.value = PdfImportUiState.Error(msg)
+                    _feedbackMessage.value = msg
+                }
+            )
+        }
+    }
+
+    fun reparseLastPaymentPdfDateOrder(preferDayFirstDate: Boolean) {
+        val uri = lastLoadedPdfUri ?: return
+        loadPaymentPdf(uri = uri, preferDayFirstDate = preferDayFirstDate)
+    }
+
+    fun togglePdfPaymentRowSelection(rowId: String, selected: Boolean) {
+        val current = _pdfImportState.value as? PdfImportUiState.Loaded ?: return
+        val nextIds = if (selected) {
+            current.selectedRowIds + rowId
+        } else {
+            current.selectedRowIds - rowId
+        }
+        _pdfImportState.value = current.copy(selectedRowIds = nextIds)
+    }
+
+    fun selectAllValidNewPdfPaymentRows() {
+        val current = _pdfImportState.value as? PdfImportUiState.Loaded ?: return
+        val existingKeys = ((htOfficePaymentsState.value as? UiState.Success)?.data.orEmpty())
+            .map { HtOfficePaymentUtils.dedupKey(it.refId, it.accountNo) }
+            .toSet()
+        val seenKeys = mutableSetOf<String>()
+        val validIds = buildSet {
+            for (row in current.document.rows) {
+                if (!row.isValid) continue
+                val key = HtOfficePaymentUtils.dedupKey(row.refId, row.accountNo)
+                if (key !in existingKeys && seenKeys.add(key)) {
+                    add(row.rowId)
+                }
+            }
+        }
+        _pdfImportState.value = current.copy(selectedRowIds = validIds)
+    }
+
+    fun saveSelectedPdfPaymentRows(
+        rowsToSave: List<ExtractedPdfPaymentRow>,
+        onDone: () -> Unit = {}
+    ) {
+        if (!effectiveRole.value.canManageMasterData()) {
+            _feedbackMessage.value = "Insufficient permission to save payment records."
+            return
+        }
+        val loaded = _pdfImportState.value as? PdfImportUiState.Loaded
+        val validRows = rowsToSave.filter { it.isValid }
+        if (validRows.isEmpty()) {
+            _feedbackMessage.value = "Select at least one valid, non-duplicate record to save."
+            return
+        }
+        val artisansList = (artisansState.value as? UiState.Success)?.data.orEmpty()
+        val mouze = loaded?.document?.mouze.orEmpty()
+        val drafts = validRows.map { row ->
+            HtOfficePaymentDraft(
+                mouze = mouze,
+                refId = row.refId,
+                artisanName = row.artisanName,
+                accountNo = row.accountNo,
+                paymentDateText = row.paymentDateText,
+                paymentDateMillis = row.paymentDateMillis,
+                amount = row.amount
+            )
+        }
+
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            if (loaded != null) {
+                _pdfImportState.value = loaded.copy(isSaving = true)
+            }
+            val result = repository.saveHtOfficePayments(drafts, artisansList)
+            _isSubmitting.value = false
+            result.fold(
+                onSuccess = { summary ->
+                    val summaryMsg = when {
+                        summary.savedCount > 0 && summary.duplicateSkippedCount > 0 ->
+                            "Saved ${summary.savedCount} record(s); skipped ${summary.duplicateSkippedCount} duplicate record(s)."
+                        summary.savedCount > 0 ->
+                            "Saved ${summary.savedCount} HT Office payment record(s)."
+                        else ->
+                            "All ${summary.duplicateSkippedCount} record(s) already exist — duplicate save prevented."
+                    }
+                    _feedbackMessage.value = summaryMsg
+                    val latest = _pdfImportState.value as? PdfImportUiState.Loaded
+                    if (latest != null) {
+                        _pdfImportState.value = latest.copy(
+                            isSaving = false,
+                            selectedRowIds = emptySet(),
+                            lastSaveSummary = summaryMsg
+                        )
+                    }
+                    onDone()
+                },
+                onFailure = { err ->
+                    val msg = err.localizedMessage ?: "Failed to save payment records."
+                    _feedbackMessage.value = msg
+                    val latest = _pdfImportState.value as? PdfImportUiState.Loaded
+                    if (latest != null) {
+                        _pdfImportState.value = latest.copy(isSaving = false)
+                    }
+                }
+            )
+        }
+    }
+
+    fun clearPdfPaymentImport() {
+        lastLoadedPdfUri = null
+        _pdfImportState.value = PdfImportUiState.Idle
+    }
+
+    fun deleteHtOfficePayment(paymentId: String, ownerUid: String = "") {
+        if (!effectiveRole.value.isFullAdmin()) {
+            _feedbackMessage.value = "Only an Admin can delete saved payment records."
+            return
+        }
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val result = repository.deleteHtOfficePayment(paymentId, ownerUid)
+            _isSubmitting.value = false
+            result.fold(
+                onSuccess = { _feedbackMessage.value = "Payment record deleted." },
+                onFailure = { err -> _feedbackMessage.value = err.localizedMessage ?: "Could not delete payment record." }
             )
         }
     }

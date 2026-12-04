@@ -7,6 +7,7 @@ import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.core.graphics.toColorInt
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -90,7 +91,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import com.example.model.BirthdayWishEngine
-import com.example.model.MisriCalendarEngine
 import com.example.model.formatDobDate
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -767,7 +767,7 @@ fun ColorSwatchDot(hexOrCode: String, size: Dp = 20.dp) {
         try {
             val cleaned = hexOrCode.trim()
             if (cleaned.startsWith("#") && (cleaned.length == 7 || cleaned.length == 9)) {
-                Color(android.graphics.Color.parseColor(cleaned))
+                Color(cleaned.toColorInt())
             } else {
                 CoralWarm
             }
@@ -795,7 +795,8 @@ fun EmptyStateCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
     ) {
         Column(
             modifier = Modifier
@@ -1479,8 +1480,8 @@ fun CollapsibleSectionCapsule(
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

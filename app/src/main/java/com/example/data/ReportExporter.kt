@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.core.content.FileProvider
+import androidx.core.graphics.toColorInt
 import com.example.model.ReportGroupBy
 import com.example.model.ReportPeriodFilter
 import com.example.model.ReportSummary
@@ -35,29 +36,29 @@ object ReportExporter {
         var canvas: Canvas = page.canvas
 
         val titlePaint = Paint().apply {
-            color = Color.parseColor("#0F766E")
+            color = "#0F766E".toColorInt()
             textSize = 20f
             isFakeBoldText = true
         }
         val subtitlePaint = Paint().apply {
-            color = Color.parseColor("#4B5563")
+            color = "#4B5563".toColorInt()
             textSize = 11f
         }
         val headerPaint = Paint().apply {
-            color = Color.parseColor("#1F2937")
+            color = "#1F2937".toColorInt()
             textSize = 12f
             isFakeBoldText = true
         }
         val bodyPaint = Paint().apply {
-            color = Color.parseColor("#1F2937")
+            color = "#1F2937".toColorInt()
             textSize = 10.5f
         }
         val accentPaint = Paint().apply {
-            color = Color.parseColor("#F97316")
+            color = "#F97316".toColorInt()
             strokeWidth = 2f
         }
         val dividerPaint = Paint().apply {
-            color = Color.parseColor("#D6C7B8")
+            color = "#D6C7B8".toColorInt()
             strokeWidth = 1f
         }
 

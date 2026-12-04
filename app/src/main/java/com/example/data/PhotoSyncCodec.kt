@@ -7,6 +7,8 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -53,13 +55,13 @@ object PhotoSyncCodec {
         if (!isLocalDeviceUri(trimmed)) {
             return trimmed.takeIf { it.length <= MAX_FIRESTORE_PHOTO_LENGTH }
         }
-        return encodeUriToDataUri(context, Uri.parse(trimmed))
+        return encodeUriToDataUri(context, trimmed.toUri())
     }
 
     fun encodeIfLocalReadable(context: Context, photoUri: String?): String? {
         val trimmed = photoUri?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (!isLocalDeviceUri(trimmed)) return null
-        return encodeUriToDataUri(context, Uri.parse(trimmed))
+        return encodeUriToDataUri(context, trimmed.toUri())
     }
 
     private fun encodeUriToDataUri(context: Context, uri: Uri): String? {
@@ -157,7 +159,7 @@ object PhotoSyncCodec {
         val ratio = maxDim.toFloat() / longest.toFloat()
         val targetW = (bitmap.width * ratio).roundToInt().coerceAtLeast(1)
         val targetH = (bitmap.height * ratio).roundToInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+        return bitmap.scale(targetW, targetH, true)
     }
 
     private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {

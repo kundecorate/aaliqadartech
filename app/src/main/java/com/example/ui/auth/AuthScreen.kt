@@ -60,6 +60,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.security.ProcessPinSessionCache
 import com.example.ui.components.BrandAttributionTagline
@@ -112,6 +113,8 @@ fun attemptAutoSignIn(
             } else {
                 onUnauthenticated()
             }
+        } catch (_: NoCredentialException) {
+            onUnauthenticated()
         } catch (_: Exception) {
             onUnauthenticated()
         }
@@ -152,6 +155,8 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+        } catch (_: NoCredentialException) {
+            onAuthError("No Google account found on this device. Please add a Google account and try again.")
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
@@ -225,6 +230,8 @@ fun reauthenticateCurrentUserWithGoogle(
             }
         } catch (_: GetCredentialCancellationException) {
             onReauthError("Verification cancelled.")
+        } catch (_: NoCredentialException) {
+            onReauthError("No saved Google account found for verification.")
         } catch (e: Exception) {
             Log.e("Auth", "Google re-authentication failed", e)
             onReauthError(e.localizedMessage ?: "Google verification failed. Please try again.")

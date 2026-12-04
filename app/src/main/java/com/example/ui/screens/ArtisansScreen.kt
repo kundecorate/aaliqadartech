@@ -570,7 +570,8 @@ private fun AdminVerificationQueueCard(
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = WarningAmber.copy(alpha = 0.09f)),
-        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.45f)),
+        border = BorderStroke(1.2.dp, WarningAmber.copy(alpha = 0.5f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         modifier = Modifier.testTag("admin_verification_queue_card")
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -786,6 +787,7 @@ private fun ArtisanGroupHeader(
             }
         ),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp)
@@ -890,7 +892,7 @@ private fun ArtisanCard(
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
             }
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         border = BorderStroke(
             width = if (isBirthday) 1.5.dp else 1.dp,
             color = when {
@@ -1609,7 +1611,8 @@ private fun FinancialMetricCapsule(
         modifier = modifier,
         shape = RoundedCornerShape(10.dp),
         color = accent.copy(alpha = 0.1f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+        shadowElevation = 3.dp
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1923,11 +1926,15 @@ private fun ArtisanFormDialog(
                 )
 
                 MisriDatePickerField(
-                    label = "Waras Date (Fatimi Calendar)",
+                    label = "Waras Date",
                     selectedMillis = warasMillis,
                     dobMillis = dobMillis,
                     onDateSelected = { warasMillis = it },
-                    placeholder = "Select Waras Date (Fatimi Calendar)",
+                    onPopulateDobFromWaras = { convertedDob ->
+                        dobMillis = convertedDob
+                        warasMillis = convertedDob
+                    },
+                    placeholder = "Select Waras Date",
                     errorMessage = null,
                     modifier = Modifier.testTag("artisan_waras_input")
                 )

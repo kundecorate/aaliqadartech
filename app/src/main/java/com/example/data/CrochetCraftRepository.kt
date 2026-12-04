@@ -12,6 +12,8 @@ import com.example.model.BirthdayWishEngine
 import com.example.model.DispatchCalendarEngine
 import com.example.model.DispatchLineItem
 import com.example.model.DispatchReminder
+import com.example.model.HtOfficePayment
+import com.example.model.HtOfficePaymentUtils
 import com.example.model.MaterialCalculationLineItem
 import com.example.model.MaterialCalculationRecord
 import com.example.model.MaterialItem
@@ -75,6 +77,21 @@ data class ActivationAttemptRecord(
     val lockedUntilMillis: Long = 0L
 )
 
+data class HtOfficePaymentDraft(
+    val mouze: String,
+    val refId: String,
+    val artisanName: String,
+    val accountNo: String,
+    val paymentDateText: String,
+    val paymentDateMillis: Long,
+    val amount: Double
+)
+
+data class HtOfficePaymentSaveResult(
+    val savedCount: Int,
+    val duplicateSkippedCount: Int
+)
+
 interface ManufacturingRepository {
     fun observeUserProfile(uid: String): Flow<UserProfile?>
     fun observeAllUserProfiles(): Flow<List<UserProfile>>
@@ -90,6 +107,7 @@ interface ManufacturingRepository {
     fun observeDispatches(uid: String): Flow<List<OrderDispatch>>
     fun observeDispatchReminders(uid: String): Flow<List<DispatchReminder>>
     fun observeMaterialCalculations(uid: String): Flow<List<MaterialCalculationRecord>>
+    fun observeHtOfficePayments(uid: String): Flow<List<HtOfficePayment>>
 
     fun observeAllCategories(): Flow<List<ToyCategory>>
     fun observeAllMaterials(): Flow<List<MaterialItem>>
@@ -101,6 +119,7 @@ interface ManufacturingRepository {
     fun observeAllDispatches(): Flow<List<OrderDispatch>>
     fun observeAllDispatchReminders(): Flow<List<DispatchReminder>>
     fun observeAllMaterialCalculations(): Flow<List<MaterialCalculationRecord>>
+    fun observeAllHtOfficePayments(): Flow<List<HtOfficePayment>>
 
     suspend fun ensureBootstrappedAdminProfile(user: FirebaseUser): Result<Unit>
     suspend fun unregisterTargetRecords(
@@ -269,6 +288,12 @@ interface ManufacturingRepository {
         calculatedAtMillis: Long = System.currentTimeMillis()
     ): Result<String>
     suspend fun deleteMaterialCalculation(calculationId: String, ownerUid: String = ""): Result<Unit>
+
+    suspend fun saveHtOfficePayments(
+        records: List<HtOfficePaymentDraft>,
+        artisans: List<Artisan>
+    ): Result<HtOfficePaymentSaveResult>
+    suspend fun deleteHtOfficePayment(paymentId: String, ownerUid: String = ""): Result<Unit>
 }
 
 class CrochetCraftRepository(
@@ -387,6 +412,7 @@ class CrochetCraftRepository(
     private fun dispatchRemindersCol(uid: String) = userDoc(uid).collection("dispatch_reminders")
     private fun progressEventsCol(uid: String) = userDoc(uid).collection("artisan_progress_events")
     private fun materialCalculationsCol(uid: String) = userDoc(uid).collection("material_calculations")
+    private fun htOfficePaymentsCol(uid: String) = userDoc(uid).collection("ht_office_payments")
 
     private inline fun <reified T> observeCollection(
         uid: String,
@@ -638,6 +664,13 @@ class CrochetCraftRepository(
             materialCalculationsCol(uid).orderBy("calculatedAtMillis", Query.Direction.DESCENDING)
         )
 
+    override fun observeHtOfficePayments(uid: String): Flow<List<HtOfficePayment>> =
+        observeCollection<HtOfficePayment>(
+            uid,
+            "users/$uid/ht_office_payments",
+            htOfficePaymentsCol(uid).orderBy("paymentDateMillis", Query.Direction.DESCENDING)
+        ).map { HtOfficePaymentUtils.sortDescending(it) }
+
     // --- Admin Organization-Wide Collection Group Observers ---
     override fun observeAllCategories(): Flow<List<ToyCategory>> =
         observeCollectionGroup("categories(collectionGroup)", "categories") { list ->
@@ -687,6 +720,11 @@ class CrochetCraftRepository(
     override fun observeAllMaterialCalculations(): Flow<List<MaterialCalculationRecord>> =
         observeCollectionGroup("material_calculations(collectionGroup)", "material_calculations") { list ->
             list.sortedByDescending { it.calculatedAtMillis }
+        }
+
+    override fun observeAllHtOfficePayments(): Flow<List<HtOfficePayment>> =
+        observeCollectionGroup("ht_office_payments(collectionGroup)", "ht_office_payments") { list ->
+            HtOfficePaymentUtils.sortDescending(list)
         }
 
     private suspend fun ensureWorkspacePointerIfMissing(adminUid: String, adminEmail: String) {
@@ -1970,6 +2008,7 @@ class CrochetCraftRepository(
                     dobMillis = dobMillis,
                     active = active
                 )
+                linkUnmatchedHtOfficePayments(workspaceUid, ref.id, accountNo.trim())
             } else {
                 val targetUid = resolveWorkspaceUid(ownerUid)
                 val ref = artisansCol(targetUid).document(editingId)
@@ -2004,6 +2043,7 @@ class CrochetCraftRepository(
                     dobMillis = dobMillis,
                     active = active
                 )
+                linkUnmatchedHtOfficePayments(targetUid, editingId, accountNo.trim())
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -3066,6 +3106,153 @@ class CrochetCraftRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
+        }
+    }
+
+    // --- HT Office Payments (PDF Import with Duplicate Prevention) ---
+    override suspend fun saveHtOfficePayments(
+        records: List<HtOfficePaymentDraft>,
+        artisans: List<Artisan>
+    ): Result<HtOfficePaymentSaveResult> {
+        var path = "users/${auth.currentUser?.uid ?: "unauth"}/ht_office_payments"
+        return try {
+            val actorUid = requireUserId()
+            require(records.isNotEmpty()) { "No payment records to save" }
+            val workspaceUid = resolveWorkspaceUid()
+            path = "users/$workspaceUid/ht_office_payments"
+            val actor = resolveActorAudit(actorUid)
+
+            val artisanByAccountNo = artisans
+                .filter { it.accountNo.isNotBlank() }
+                .associateBy { HtOfficePaymentUtils.normalizeAccountNo(it.accountNo) }
+
+            val existingSnap = htOfficePaymentsCol(workspaceUid).get().await()
+            val existingKeys = existingSnap.documents.mapNotNullTo(mutableSetOf()) { doc ->
+                val rId = doc.getString("refId").orEmpty()
+                val acc = doc.getString("accountNoNormalized") ?: doc.getString("accountNo").orEmpty()
+                if (rId.isNotBlank() && acc.isNotBlank()) HtOfficePaymentUtils.dedupKey(rId, acc) else null
+            }
+            val existingIds = existingSnap.documents.mapTo(mutableSetOf()) { it.id }
+
+            val seenBatchKeys = mutableSetOf<String>()
+            val newEntries = mutableListOf<Pair<String, Map<String, Any>>>()
+            var duplicateSkipped = 0
+
+            for (draft in records) {
+                val cleanRef = HtOfficePaymentUtils.normalizeRefId(draft.refId).take(60)
+                val cleanAcc = draft.accountNo.trim().take(40)
+                val normAcc = HtOfficePaymentUtils.normalizeAccountNo(cleanAcc).take(40)
+                val cleanName = draft.artisanName.trim().take(120)
+                val cleanDateText = draft.paymentDateText.trim().take(30)
+                val cleanMouze = draft.mouze.trim().take(150)
+                val roundedAmount = Validators.roundCurrency(draft.amount)
+
+                require(cleanRef.isNotEmpty()) { "Ref ID is required for every record" }
+                require(cleanName.isNotEmpty()) { "Name is required for Ref ID $cleanRef" }
+                require(normAcc.isNotEmpty()) { "A/C Number is required for Ref ID $cleanRef" }
+                require(cleanDateText.isNotEmpty() && draft.paymentDateMillis >= 0L) {
+                    "Valid Date is required for Ref ID $cleanRef"
+                }
+                require(roundedAmount > 0.0) { "Amount must be greater than 0 for Ref ID $cleanRef" }
+
+                val key = HtOfficePaymentUtils.dedupKey(cleanRef, normAcc)
+                val docId = HtOfficePaymentUtils.deterministicDocId(cleanRef, normAcc)
+                if (key in existingKeys || key in seenBatchKeys || docId in existingIds) {
+                    duplicateSkipped++
+                    continue
+                }
+                seenBatchKeys += key
+
+                val matchedArtisan = artisanByAccountNo[normAcc]
+                val payload = buildMap<String, Any> {
+                    put("userId", workspaceUid)
+                    if (cleanMouze.isNotEmpty()) {
+                        put("mouze", cleanMouze)
+                    }
+                    put("refId", cleanRef)
+                    put("artisanName", cleanName)
+                    put("accountNo", cleanAcc)
+                    put("accountNoNormalized", normAcc)
+                    put("artisanId", matchedArtisan?.id.orEmpty())
+                    put("paymentDateText", cleanDateText)
+                    put("paymentDateMillis", draft.paymentDateMillis)
+                    put("amount", roundedAmount)
+                    put("recordedByUid", actor.uid)
+                    put("recordedByName", actor.name)
+                    put("recordedByRole", actor.role)
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                newEntries += docId to payload
+            }
+
+            // Firestore batches support up to 500 writes per commit
+            newEntries.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { (docId, payload) ->
+                    val docRef = htOfficePaymentsCol(workspaceUid).document(docId)
+                    batch.set(docRef, payload)
+                }
+                batch.commit().await()
+            }
+
+            Result.success(
+                HtOfficePaymentSaveResult(
+                    savedCount = newEntries.size,
+                    duplicateSkippedCount = duplicateSkipped
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteHtOfficePayment(paymentId: String, ownerUid: String): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauth"}/ht_office_payments/$paymentId"
+        return try {
+            val targetUid = resolveWorkspaceUid(ownerUid)
+            val ref = htOfficePaymentsCol(targetUid).document(paymentId)
+            path = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun linkUnmatchedHtOfficePayments(
+        workspaceUid: String,
+        artisanId: String,
+        accountNo: String
+    ) {
+        val normAcc = HtOfficePaymentUtils.normalizeAccountNo(accountNo)
+        if (workspaceUid.isBlank() || artisanId.isBlank() || normAcc.isBlank()) return
+        runCatching {
+            val snap = htOfficePaymentsCol(workspaceUid)
+                .whereEqualTo("accountNoNormalized", normAcc)
+                .get()
+                .await()
+            val toLink = snap.documents.filter { it.getString("artisanId") != artisanId }
+            if (toLink.isEmpty()) return
+            toLink.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { doc ->
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "artisanId" to artisanId,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
         }
     }
 }

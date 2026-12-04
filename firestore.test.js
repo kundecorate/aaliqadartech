@@ -318,6 +318,64 @@ test("Artisans: enforces PAN, IFSC, and 10-digit mobile regex + PII isolation", 
     })
   );
 
+  // Valid warasMillis (past, future Hijri year, null, and full update payload) succeed; non-int warasMillis fails
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_with_waras").set({
+      userId: ALICE_UID,
+      artisanName: "Amina Bohra",
+      mobileNo: "9876543211",
+      dobMillis: 642729600000,
+      warasMillis: 642729600000,
+      itsNo: "30456789",
+      panNo: "ABCDE1234F",
+      aadharNumber: "123456789012",
+      accountHolderName: "Amina Bohra",
+      bankName: "SBI",
+      accountNo: "123456789012",
+      branch: "Pune",
+      ifscCode: "SBIN0001234",
+      backupContactName: "Zainab",
+      backupContactNumber: "9123456780",
+      artisanEmail: "",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_with_waras").update({
+      artisanName: "Amina Bohra Updated",
+      mobileNo: "9876543211",
+      dobMillis: 642729600000,
+      warasMillis: 1813017600000, // 2027-06-15T00:00:00Z (future Fatimi year)
+      itsNo: "30456789",
+      panNo: "ABCDE1234F",
+      aadharNumber: "123456789012",
+      accountHolderName: "Amina Bohra",
+      bankName: "SBI",
+      accountNo: "123456789012",
+      branch: "Pune",
+      ifscCode: "SBIN0001234",
+      backupContactName: "Zainab",
+      backupContactNumber: "9123456780",
+      artisanEmail: "",
+      active: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_with_waras").update({
+      warasMillis: null,
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_with_waras").update({
+      warasMillis: "1448-01-01",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
   // Invalid PAN fails
   await assertFails(
     aliceDb.collection(`users/${ALICE_UID}/artisans`).doc("art_bad_pan").set({
@@ -2611,3 +2669,143 @@ test("Activation Code edge cases: 3-write batch with attempt reset, expired lock
     })
   );
 });
+
+test("HT Office Payments: enforces duplicate-safe immutable saves and linked child artisan reads", async () => {
+  const adminUid = "admin_ht_1";
+  const managerUid = "mgr_ht_1";
+  const dispatcherUid = "disp_ht_1";
+  const childUid = "child_ht_1";
+  const otherChildUid = "child_ht_2";
+  const now = new Date(Date.now() - 5000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc("app_config/workspace").set({
+      ownerUid: adminUid,
+      updatedAt: now,
+    });
+    await db.doc(`users/${adminUid}`).set({
+      userId: adminUid,
+      displayName: "Admin Lead",
+      email: "admin.ht@gmail.com",
+      role: "ADMIN",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.doc(`users/${managerUid}`).set({
+      userId: managerUid,
+      displayName: "Order Manager",
+      email: "mgr.ht@gmail.com",
+      role: "ORDER_MANAGER",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.doc(`users/${dispatcherUid}`).set({
+      userId: dispatcherUid,
+      displayName: "Dispatcher",
+      email: "disp.ht@gmail.com",
+      role: "DISPATCHER",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.doc(`artisan_sessions/${childUid}`).set({
+      childUid,
+      motherUid: adminUid,
+      artisanId: "art_bharmal",
+      artisanName: "Bharmal Alifiyaben",
+      linkCode: "CCHT1111",
+      childEmail: "alifiya@gmail.com",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.doc(`artisan_sessions/${otherChildUid}`).set({
+      childUid: otherChildUid,
+      motherUid: adminUid,
+      artisanId: "art_other",
+      artisanName: "Other Artisan",
+      linkCode: "CCHT2222",
+      childEmail: "other@gmail.com",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const adminDb = testEnv.authenticatedContext(adminUid, { email: "admin.ht@gmail.com", email_verified: true }).firestore();
+  const managerDb = testEnv.authenticatedContext(managerUid, { email: "mgr.ht@gmail.com", email_verified: true }).firestore();
+  const dispatcherDb = testEnv.authenticatedContext(dispatcherUid, { email: "disp.ht@gmail.com", email_verified: true }).firestore();
+  const childDb = testEnv.authenticatedContext(childUid, { email: "alifiya@gmail.com", email_verified: true }).firestore();
+  const otherChildDb = testEnv.authenticatedContext(otherChildUid, { email: "other@gmail.com", email_verified: true }).firestore();
+  const outsiderDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@gmail.com", email_verified: true }).firestore();
+
+  const paymentDocId = "htpay_20875_43247177376";
+  await assertSucceeds(
+    managerDb.doc(`users/${adminUid}/ht_office_payments/${paymentDocId}`).set({
+      userId: adminUid,
+      mouze: "RAJKOT (QUTBI MOHALLA)",
+      refId: "20875",
+      artisanName: "BHARMAL ALIFIYABEN MAHMADBHAI",
+      accountNo: "43247177376",
+      accountNoNormalized: "43247177376",
+      artisanId: "",
+      paymentDateText: "05/11/2026",
+      paymentDateMillis: 1793836800000,
+      amount: 1165,
+      recordedByUid: managerUid,
+      recordedByName: "Order Manager",
+      recordedByRole: "ORDER_MANAGER",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Dispatcher cannot create payment records
+  await assertFails(
+    dispatcherDb.doc(`users/${adminUid}/ht_office_payments/htpay_99999_43247177376`).set({
+      userId: adminUid,
+      mouze: "RAJKOT",
+      refId: "99999",
+      artisanName: "Test",
+      accountNo: "43247177376",
+      accountNoNormalized: "43247177376",
+      artisanId: "art_bharmal",
+      paymentDateText: "05/11/2026",
+      paymentDateMillis: 1793836800000,
+      amount: 500,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Full overwrite / modifying immutable refId or amount fails (duplicate overwrite protection)
+  await assertFails(
+    adminDb.doc(`users/${adminUid}/ht_office_payments/${paymentDocId}`).update({
+      amount: 9999,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Admin / Manager CAN link unmatched payment to an artisanId when artisan bank A/C is saved
+  await assertSucceeds(
+    adminDb.doc(`users/${adminUid}/ht_office_payments/${paymentDocId}`).update({
+      artisanId: "art_bharmal",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Linked child artisan can query & read only their own artisanId records
+  await assertSucceeds(
+    childDb.collection(`users/${adminUid}/ht_office_payments`)
+      .where("artisanId", "==", "art_bharmal")
+      .get()
+  );
+  // Another child artisan or outsider cannot read it
+  await assertFails(
+    otherChildDb.doc(`users/${adminUid}/ht_office_payments/${paymentDocId}`).get()
+  );
+  await assertFails(
+    outsiderDb.doc(`users/${adminUid}/ht_office_payments/${paymentDocId}`).get()
+  );
+});
+

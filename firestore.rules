@@ -89,6 +89,16 @@ service cloud.firestore {
       return isOwner(userId) || isAdmin() || (isMotherTeamMember() && isActiveWorkspace(userId));
     }
 
+    function isMasterDataManagerProfile() {
+      return hasProfile() &&
+        !isActiveChildDevice() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['ADMIN', 'ORDER_MANAGER'];
+    }
+
+    function canManageWorkspaceData(userId) {
+      return isOwner(userId) || isAdmin() || (isMasterDataManagerProfile() && isActiveWorkspace(userId));
+    }
+
     function isLinkedChildArtisan(motherUid, artisanId) {
       return hasChildSession(motherUid) &&
         get(/databases/$(database)/documents/artisan_sessions/$(request.auth.uid)).data.artisanId == artisanId;
@@ -197,6 +207,7 @@ service cloud.firestore {
         data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 100 &&
         data.mobileNo is string && data.mobileNo.matches('^[0-9]{10}$') &&
         (!('dobMillis' in data) || data.dobMillis == null || (data.dobMillis is int && data.dobMillis >= -2208988800000 && data.dobMillis <= request.time.toMillis() + 86400000)) &&
+        (!('warasMillis' in data) || data.warasMillis == null || (data.warasMillis is int && data.warasMillis >= -2208988800000 && data.warasMillis <= 4102444800000)) &&
         data.itsNo is string && data.itsNo.size() >= 1 && data.itsNo.size() <= 40 &&
         data.panNo is string && data.panNo.matches('^[A-Z]{5}[0-9]{4}[A-Z]$') &&
         (!('aadharNumber' in data) || (data.aadharNumber is string && data.aadharNumber.matches('^[0-9]{12}$'))) &&
@@ -380,6 +391,22 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidHtOfficePayment(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        (!('mouze' in data) || (data.mouze is string && data.mouze.size() <= 150)) &&
+        data.refId is string && data.refId.size() >= 1 && data.refId.size() <= 60 &&
+        data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 120 &&
+        data.accountNo is string && data.accountNo.size() >= 1 && data.accountNo.size() <= 40 &&
+        data.accountNoNormalized is string && data.accountNoNormalized.size() >= 1 && data.accountNoNormalized.size() <= 40 &&
+        data.artisanId is string && data.artisanId.size() <= 128 &&
+        data.paymentDateText is string && data.paymentDateText.size() >= 1 && data.paymentDateText.size() <= 30 &&
+        data.paymentDateMillis is int && data.paymentDateMillis >= 0 &&
+        isNum(data.amount) && data.amount > 0 &&
+        isValidAuditMetadata(data) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- Shared Foundation Workspace Pointer ---
     match /app_config/workspace {
       allow get: if isSignedIn() && (hasProfile() || isAdmin());
@@ -430,6 +457,9 @@ service cloud.firestore {
       allow get, list: if isAdmin();
     }
     match /{path=**}/material_calculations/{calculationId} {
+      allow get, list: if isAdmin();
+    }
+    match /{path=**}/ht_office_payments/{paymentId} {
       allow get, list: if isAdmin();
     }
 
@@ -723,14 +753,14 @@ service cloud.firestore {
           (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
           incoming().userId == userId &&
           incoming().keys().hasAll(['userId', 'artisanName', 'mobileNo', 'itsNo', 'panNo', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'photoUri', 'artisanName', 'mobileNo', 'dobMillis', 'itsNo', 'panNo', 'aadharNumber', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'photoUri', 'artisanName', 'mobileNo', 'dobMillis', 'warasMillis', 'itsNo', 'panNo', 'aadharNumber', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
           isValidArtisan(incoming());
         allow update: if isValidId(userId) && isValidId(artisanId) &&
           isValidArtisan(incoming()) &&
           (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId))) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['photoUri', 'artisanName', 'mobileNo', 'dobMillis', 'itsNo', 'panNo', 'aadharNumber', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['photoUri', 'artisanName', 'mobileNo', 'dobMillis', 'warasMillis', 'itsNo', 'panNo', 'aadharNumber', 'accountHolderName', 'bankName', 'accountNo', 'branch', 'ifscCode', 'backupContactName', 'backupContactNumber', 'artisanEmail', 'activeLinkCode', 'active', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(artisanId) && (isOwner(userId) || isAdmin());
       }
 
@@ -964,6 +994,31 @@ service cloud.firestore {
           (isAdmin() || exists(/databases/$(database)/documents/users/$(userId)/toys/$(incoming().toyId)));
         allow update: if false;
         allow delete: if isValidId(userId) && isValidId(calculationId) && (isOwner(userId) || isAdmin());
+      }
+
+      // --- HT Office Payments Imported from PDF (Prevents duplicate writes; references Artisan Bank A/C No.) ---
+      match /ht_office_payments/{paymentId} {
+        allow get: if isValidId(userId) && isValidId(paymentId) &&
+          (isTeamWorkspaceAccess(userId) || isLinkedChildArtisan(userId, resource.data.artisanId));
+        allow list: if isValidId(userId) &&
+          (isTeamWorkspaceAccess(userId) || isLinkedChildArtisan(userId, resource.data.artisanId));
+        allow create: if isValidId(userId) && isValidId(paymentId) &&
+          canManageWorkspaceData(userId) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'refId', 'artisanName', 'accountNo', 'accountNoNormalized', 'artisanId', 'paymentDateText', 'paymentDateMillis', 'amount', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'mouze', 'refId', 'artisanName', 'accountNo', 'accountNoNormalized', 'artisanId', 'paymentDateText', 'paymentDateMillis', 'amount', 'recordedByUid', 'recordedByName', 'recordedByRole', 'createdAt', 'updatedAt']) &&
+          isValidHtOfficePayment(incoming());
+        allow update: if isValidId(userId) && isValidId(paymentId) &&
+          isValidHtOfficePayment(incoming()) &&
+          canManageWorkspaceData(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().refId == existing().refId &&
+          incoming().accountNoNormalized == existing().accountNoNormalized &&
+          incoming().paymentDateMillis == existing().paymentDateMillis &&
+          incoming().amount == existing().amount &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['artisanId', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(paymentId) && (isOwner(userId) || isAdmin());
       }
     }
   }

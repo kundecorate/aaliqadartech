@@ -112,6 +112,7 @@ import com.example.ui.screens.ArtisanChildPortalScreen
 import com.example.ui.screens.ArtisansScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DispatchScreen
+import com.example.ui.screens.HtOfficePaymentsScreen
 import com.example.ui.screens.MaterialCalculationScreen
 import com.example.ui.screens.OrdersScreen
 import com.example.ui.screens.ReportsScreen
@@ -189,6 +190,9 @@ fun MainAppShell(currentUserId: String) {
     val childCollections by viewModel.childCollections.collectAsStateWithLifecycle()
     val childProgressEvents by viewModel.childProgressEvents.collectAsStateWithLifecycle()
     val childDispatchReminders by viewModel.childDispatchReminders.collectAsStateWithLifecycle()
+    val childHtOfficePayments by viewModel.childHtOfficePayments.collectAsStateWithLifecycle()
+    val htOfficePaymentsState by viewModel.htOfficePaymentsState.collectAsStateWithLifecycle()
+    val pdfImportState by viewModel.pdfImportState.collectAsStateWithLifecycle()
     val previewChildArtisan by viewModel.previewChildArtisan.collectAsStateWithLifecycle()
     val workspaceOwnerUid by viewModel.workspaceOwnerUid.collectAsStateWithLifecycle()
     val artisanScheduleConfig by viewModel.artisanScheduleConfig.collectAsStateWithLifecycle()
@@ -270,14 +274,10 @@ fun MainAppShell(currentUserId: String) {
         }
     }
 
-    var showExitDialog by remember { mutableStateOf(false) }
-
     if (isUnlocked && isPreviewChild) {
         BackHandler { viewModel.setPreviewChildArtisan(null) }
     } else if (isUnlocked && !isChildMode && currentTab != AppTab.DASHBOARD) {
         BackHandler { currentTab = AppTab.DASHBOARD }
-    } else if (isUnlocked) {
-        BackHandler { showExitDialog = true }
     }
 
     val userProfile = (userProfileState as? UiState.Success)?.data
@@ -298,6 +298,7 @@ fun MainAppShell(currentUserId: String) {
     val childSessions = (childSessionsState as? UiState.Success)?.data.orEmpty()
     val progressEvents = (progressEventsState as? UiState.Success)?.data.orEmpty()
     val savedCalculations = (materialCalculationsState as? UiState.Success)?.data.orEmpty()
+    val htOfficePayments = (htOfficePaymentsState as? UiState.Success)?.data.orEmpty()
     val roleActivationCodes = (roleActivationCodesState as? UiState.Success)?.data.orEmpty()
 
     val isInitialLoading = isActivated && !isChildMode && listOf(
@@ -558,6 +559,17 @@ fun MainAppShell(currentUserId: String) {
                             } else {
                                 activeChildSession?.motherUid.orEmpty()
                             }
+                            val previewTargetAccNorm = com.example.model.HtOfficePaymentUtils.normalizeAccountNo(
+                                previewChildArtisan?.accountNo.orEmpty()
+                            )
+                            val portalHtOfficePayments = if (isPreviewChild) {
+                                htOfficePayments.filter {
+                                    it.artisanId == targetArtisanId ||
+                                        (previewTargetAccNorm.isNotBlank() && it.accountNoNormalized == previewTargetAccNorm)
+                                }
+                            } else {
+                                childHtOfficePayments
+                            }
                             ArtisanChildPortalScreen(
                                 artisanId = targetArtisanId,
                                 artisanName = targetArtisanName,
@@ -577,6 +589,7 @@ fun MainAppShell(currentUserId: String) {
                                 collections = if (isPreviewChild) collections.filter { it.artisanId == targetArtisanId } else childCollections,
                                 progressEvents = if (isPreviewChild) progressEvents.filter { it.artisanId == targetArtisanId } else childProgressEvents,
                                 dispatchReminders = if (isPreviewChild) dispatchReminders.filter { it.artisanId == targetArtisanId } else childDispatchReminders,
+                                htOfficePayments = portalHtOfficePayments,
                                 ordersById = if (isPreviewChild) orders.associateBy { it.id } else emptyMap(),
                                 scheduleConfig = artisanScheduleConfig,
                                 shownPopupSlotsToday = shownPopupSlotsToday,
@@ -727,6 +740,22 @@ fun MainAppShell(currentUserId: String) {
                                     onFeedback = viewModel::showFeedback
                                 )
 
+                                AppTab.HT_OFFICE_PAYMENTS -> HtOfficePaymentsScreen(
+                                    effectiveRole = effectiveRole,
+                                    artisans = artisans,
+                                    savedPayments = htOfficePayments,
+                                    pdfImportState = pdfImportState,
+                                    isSubmitting = isSubmitting,
+                                    onPickPdf = viewModel::loadPaymentPdf,
+                                    onReparseDateOrder = viewModel::reparseLastPaymentPdfDateOrder,
+                                    onToggleRowSelection = viewModel::togglePdfPaymentRowSelection,
+                                    onSelectAllNewRows = viewModel::selectAllValidNewPdfPaymentRows,
+                                    onSaveSelectedRows = { rows -> viewModel.saveSelectedPdfPaymentRows(rows) },
+                                    onClearImport = viewModel::clearPdfPaymentImport,
+                                    onDeleteSavedPayment = viewModel::deleteHtOfficePayment,
+                                    onBackToDashboard = { currentTab = AppTab.DASHBOARD }
+                                )
+
                                 AppTab.SETTINGS -> SettingsScreen(
                                     currentUserId = currentUserId,
                                     userProfile = userProfile,
@@ -841,19 +870,6 @@ fun MainAppShell(currentUserId: String) {
             )
         }
 
-        if (showExitDialog) {
-            ConfirmationDialog(
-                title = "Exit App",
-                message = "Are you sure you want to exit Crochet Craft?",
-                confirmLabel = "Exit",
-                isDestructive = true,
-                onConfirm = {
-                    showExitDialog = false
-                    (context as? android.app.Activity)?.finish()
-                },
-                onDismiss = { showExitDialog = false }
-            )
-        }
     }
 }
 
@@ -865,7 +881,10 @@ private fun allowedTabsForRole(role: UserRole): Set<AppTab> = when (role) {
 
 private fun allowedBottomBarTabsForRole(role: UserRole): List<AppTab> =
     allowedTabsForRole(role).filter {
-        it != AppTab.SETTINGS && it != AppTab.MATERIAL_CALC && it != AppTab.ACTIVATION_CODES
+        it != AppTab.SETTINGS &&
+            it != AppTab.MATERIAL_CALC &&
+            it != AppTab.HT_OFFICE_PAYMENTS &&
+            it != AppTab.ACTIVATION_CODES
     }
 
 private fun allowedRailTabsForRole(role: UserRole): List<AppTab> =
@@ -879,6 +898,7 @@ private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.ORDERS -> if (selected) Icons.Filled.ShoppingBag else Icons.Outlined.ShoppingBag
     AppTab.DISPATCH -> if (selected) Icons.Filled.LocalShipping else Icons.Outlined.LocalShipping
     AppTab.REPORTS -> if (selected) Icons.Filled.Assessment else Icons.Outlined.Assessment
+    AppTab.HT_OFFICE_PAYMENTS -> if (selected) Icons.Filled.Assessment else Icons.Outlined.Assessment
     AppTab.SETTINGS -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
     AppTab.ACTIVATION_CODES -> if (selected) Icons.Filled.VpnKey else Icons.Outlined.VpnKey
 }

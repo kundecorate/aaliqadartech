@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +25,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Schedule
@@ -41,7 +44,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,7 +109,8 @@ fun ReadOnlyDispatchCalendarCard(
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        border = BorderStroke(1.4.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("artisan_dispatch_calendar_card")
@@ -447,6 +453,7 @@ fun ActiveDispatchRemindersCard(
     nowMillis: Long = System.currentTimeMillis(),
     modifier: Modifier = Modifier
 ) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val slots = remember(scheduleConfig) { scheduleConfig.dailySlots }
     val nowMinute = remember(nowMillis) { DispatchCalendarEngine.currentLocalMinuteOfDay(nowMillis) }
     val nextSlot = remember(nowMinute, slots) {
@@ -457,10 +464,11 @@ fun ActiveDispatchRemindersCard(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
-            width = 1.dp,
-            color = if (activeReminders.isNotEmpty()) WarningAmber.copy(alpha = 0.5f)
-            else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+            width = 1.4.dp,
+            color = if (activeReminders.isNotEmpty()) WarningAmber.copy(alpha = 0.65f)
+            else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
         ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("artisan_active_reminders_card")
@@ -472,13 +480,20 @@ fun ActiveDispatchRemindersCard(
                 } else {
                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                 },
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                shape = if (expanded) {
+                    RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                } else {
+                    RoundedCornerShape(20.dp)
+                },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .defaultMinSize(minHeight = 56.dp)
+                        .clickable { expanded = !expanded }
+                        .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                        .testTag("artisan_active_reminders_header"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -489,137 +504,167 @@ fun ActiveDispatchRemindersCard(
                     ) {
                         Icon(
                             imageVector = Icons.Default.NotificationsActive,
-                            contentDescription = "Active Dispatch Reminders",
-                            tint = if (activeReminders.isNotEmpty()) WarningAmber else MaterialTheme.colorScheme.primary
+                            contentDescription = "Dispatch Reminders",
+                            tint = if (activeReminders.isNotEmpty()) WarningAmber else MaterialTheme.colorScheme.tertiary
                         )
-                        Text(
-                            text = "Dispatch Reminders (3-Day Window)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "Dispatch Reminders (3-Day Window)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Daily Popups (${shownSlotsToday.size}/3 shown today)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    val pillBg = if (activeReminders.isNotEmpty()) WarningAmber else SuccessGreen
-                    val pillTextColor = if (activeReminders.isNotEmpty()) Color(0xFF1F2937) else Color.White
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = pillBg
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Text(
-                            text = "${activeReminders.size} Active",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = pillTextColor,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                        )
+                        val pillBg = if (activeReminders.isNotEmpty()) WarningAmber else SuccessGreen
+                        val pillTextColor = if (activeReminders.isNotEmpty()) Color(0xFF1F2937) else Color.White
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = pillBg
+                        ) {
+                            Text(
+                                text = "${activeReminders.size} Active",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = pillTextColor,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { expanded = !expanded },
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("artisan_active_reminders_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (expanded) "Collapse Dispatch Reminders" else "Expand Dispatch Reminders",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
 
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.fillMaxWidth()
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        val slotText = slots.joinToString(", ") { DispatchCalendarEngine.formatMinuteOfDay(it) }
-                        Text(
-                            text = "Daily Popups (${shownSlotsToday.size}/3 shown today): $slotText",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        val scheduleNote = when {
-                            nowMinute < slots.first() ->
-                                "Outside active hours — next reminder popup at ${DispatchCalendarEngine.formatMinuteOfDay(slots.first())}"
-                            nextSlot != null ->
-                                "Next scheduled popup today at ${DispatchCalendarEngine.formatMinuteOfDay(nextSlot)}"
-                            else ->
-                                "Active window (${DispatchCalendarEngine.formatMinuteOfDay(scheduleConfig.activeStartMinute)} – ${DispatchCalendarEngine.formatMinuteOfDay(scheduleConfig.activeEndMinute)}) complete for today"
-                        }
-                        Text(
-                            text = scheduleNote,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                if (activeReminders.isEmpty()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = SuccessGreen,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "No dispatches active in the 3-day reminder window right now.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    activeReminders.forEach { rem ->
-                        val isToday = rem.daysRemaining == 0
-                        val badgeColor = if (isToday) CoralWarm else WarningAmber
-                        val countdownLabel = when (rem.daysRemaining) {
-                            0 -> "Due Today"
-                            1 -> "In 1 day"
-                            else -> "In ${rem.daysRemaining} days"
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = badgeColor.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("active_reminder_${rem.assignmentId}")
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Row(
+                            val slotText = slots.joinToString(", ") { DispatchCalendarEngine.formatMinuteOfDay(it) }
+                            Text(
+                                text = "Daily Popups (${shownSlotsToday.size}/3 shown today): $slotText",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val scheduleNote = when {
+                                nowMinute < slots.first() ->
+                                    "Outside active hours — next reminder popup at ${DispatchCalendarEngine.formatMinuteOfDay(slots.first())}"
+                                nextSlot != null ->
+                                    "Next scheduled popup today at ${DispatchCalendarEngine.formatMinuteOfDay(nextSlot)}"
+                                else ->
+                                    "Active window (${DispatchCalendarEngine.formatMinuteOfDay(scheduleConfig.activeStartMinute)} – ${DispatchCalendarEngine.formatMinuteOfDay(scheduleConfig.activeEndMinute)}) complete for today"
+                            }
+                            Text(
+                                text = scheduleNote,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (activeReminders.isEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = SuccessGreen,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "No dispatches active in the 3-day reminder window right now.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        activeReminders.forEach { rem ->
+                            val isToday = rem.daysRemaining == 0
+                            val badgeColor = if (isToday) CoralWarm else WarningAmber
+                            val countdownLabel = when (rem.daysRemaining) {
+                                0 -> "Due Today"
+                                1 -> "In 1 day"
+                                else -> "In ${rem.daysRemaining} days"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = badgeColor.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .testTag("active_reminder_${rem.assignmentId}")
                             ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "${rem.orderCode} • ${rem.toyName}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Dispatch: ${formatDate(rem.dispatchDateMillis)} • Pending: ${rem.pendingQty} pcs",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = badgeColor.copy(alpha = 0.16f)
-                                ) {
-                                    Text(
-                                        text = countdownLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = badgeColor,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "${rem.orderCode} • ${rem.toyName}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Dispatch: ${formatDate(rem.dispatchDateMillis)} • Pending: ${rem.pendingQty} pcs",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = badgeColor.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = countdownLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeColor,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

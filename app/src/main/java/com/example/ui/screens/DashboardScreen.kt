@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Update
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.Artisan
@@ -97,6 +99,7 @@ import com.example.ui.components.AppFormDialog
 import com.example.ui.components.BirthdayCelebrationBanner
 import com.example.ui.components.BirthdayWishDialog
 import com.example.ui.components.CompactFormTextField
+import com.example.ui.components.DawoodiBohraMiqaatCalendarDialog
 import com.example.ui.components.OtherUsersBirthdayBanner
 import com.example.ui.components.bringIntoViewOnIme
 import com.example.ui.components.formatRecordedByLabel
@@ -117,6 +120,7 @@ enum class AppTab(val label: String) {
     ORDERS("Orders"),
     DISPATCH("Dispatch"),
     REPORTS("Reports"),
+    HT_OFFICE_PAYMENTS("HT Payment Received"),
     SETTINGS("Settings"),
     ACTIVATION_CODES("Activation Codes")
 }
@@ -199,7 +203,8 @@ fun DashboardScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(24.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Box(modifier = Modifier.fillMaxWidth()) {
@@ -246,8 +251,8 @@ fun DashboardScreen(
                 }
             }
 
-            item(key = "dashboard_fatimi_date_chip") {
-                FatimiDateDisplayChip()
+            item(key = "dashboard_dawoodi_bohra_date_chip") {
+                DawoodiBohraDateDisplayChip()
             }
 
             if (effectiveRole == UserRole.ADMIN) {
@@ -323,7 +328,8 @@ fun DashboardScreen(
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -365,7 +371,8 @@ fun DashboardScreen(
                     Card(
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.5f)),
+                        border = BorderStroke(1.4.dp, WarningAmber.copy(alpha = 0.65f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                         modifier = Modifier.testTag("dashboard_child_sync_card")
                     ) {
                         Column(
@@ -564,6 +571,7 @@ fun DashboardScreen(
                     add(DashboardQuickAction("Dispatch", Icons.Default.LocalShipping, SuccessGreen, AppTab.DISPATCH, "quick_dispatch"))
                     if (effectiveRole.canManageMasterData()) {
                         add(DashboardQuickAction("Material Calc", Icons.Default.Calculate, secondaryColor, AppTab.MATERIAL_CALC, "quick_material_calc"))
+                        add(DashboardQuickAction("HT Payment Received", Icons.Default.Payments, CoralWarm, AppTab.HT_OFFICE_PAYMENTS, "quick_ht_office_payments"))
                     }
                     add(DashboardQuickAction("Reports & Export", Icons.Default.Assessment, primaryColor, AppTab.REPORTS, "quick_reports"))
                     add(
@@ -591,7 +599,8 @@ fun DashboardScreen(
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                    border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("dashboard_quick_actions_capsule")
@@ -682,7 +691,8 @@ fun DashboardScreen(
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -742,7 +752,8 @@ fun DashboardScreen(
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.50f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -857,7 +868,8 @@ private fun KpiCard(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+        border = BorderStroke(1.3.dp, accent.copy(alpha = 0.55f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -915,7 +927,8 @@ private fun QuickActionTile(
         modifier = modifier.clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+        border = BorderStroke(1.1.dp, tint.copy(alpha = 0.45f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
@@ -951,21 +964,27 @@ private data class DashboardQuickAction(
 )
 
 @Composable
-fun FatimiDateDisplayChip(
+fun DawoodiBohraDateDisplayChip(
     modifier: Modifier = Modifier
 ) {
-    val todayMillis = remember { System.currentTimeMillis() }
+    val todayMillis = remember { BirthdayWishEngine.todayUtcMidnightMillis() }
     val todayMisri = remember(todayMillis) { MisriCalendarEngine.toMisriDate(todayMillis) }
     val todayMiqaats = remember(todayMisri) { MisriCalendarEngine.getMiqaatsForDate(todayMisri) }
+    val monthMiqaatCount = remember(todayMisri.monthNumber) {
+        MisriCalendarEngine.getMiqaatsForMonth(todayMisri.monthNumber).size
+    }
+    var showCalendarDialog by remember { mutableStateOf(false) }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.2.dp, CoralWarm.copy(alpha = 0.45f)),
+        border = BorderStroke(1.4.dp, CoralWarm.copy(alpha = 0.62f)),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 2.dp,
+        shadowElevation = 4.dp,
         modifier = modifier
             .fillMaxWidth()
-            .testTag("dashboard_fatimi_date_chip")
+            .defaultMinSize(minHeight = 48.dp)
+            .clickable { showCalendarDialog = true }
+            .testTag("dashboard_dawoodi_bohra_date_chip")
     ) {
         Box(
             modifier = Modifier
@@ -973,13 +992,13 @@ fun FatimiDateDisplayChip(
                 .background(
                     Brush.horizontalGradient(
                         listOf(
-                            CoralWarm.copy(alpha = 0.15f),
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.18f),
+                            CoralWarm.copy(alpha = 0.16f),
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.22f),
                             MaterialTheme.colorScheme.surface
                         )
                     )
                 )
-                .padding(horizontal = 14.dp, vertical = 9.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -988,60 +1007,76 @@ fun FatimiDateDisplayChip(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f, fill = false)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
                             .background(CoralWarm.copy(alpha = 0.20f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.CalendarMonth,
-                            contentDescription = "Fatimi Calendar",
+                            contentDescription = "Open Dawoodi Bohra calendar and Miqaats",
                             tint = CoralWarm,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
-                    Text(
-                        text = todayMisri.formatted,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("dashboard_misri_date_text")
-                    )
-                    if (todayMiqaats.isNotEmpty()) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
                         Text(
-                            text = "• ${todayMiqaats.first().title}",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "Dawoodi Bohra Calendar",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                             fontWeight = FontWeight.SemiBold,
-                            color = CoralWarm,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = CoralWarm
                         )
+                        Text(
+                            text = todayMisri.formatted,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("dashboard_misri_date_text")
+                        )
+                        if (todayMiqaats.isNotEmpty()) {
+                            Text(
+                                text = todayMiqaats.joinToString(" • ") { it.title },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CoralWarm,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
-
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = CoralWarm.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, CoralWarm.copy(alpha = 0.35f))
+                    color = CoralWarm.copy(alpha = 0.14f)
                 ) {
                     Text(
-                        text = "Fatimi Date",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        fontWeight = FontWeight.Bold,
+                        text = "$monthMiqaatCount Miqaats",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
                         color = CoralWarm,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
         }
+    }
+
+    if (showCalendarDialog) {
+        DawoodiBohraMiqaatCalendarDialog(
+            initialMillis = todayMillis,
+            onDismissRequest = { showCalendarDialog = false }
+        )
     }
 }
 

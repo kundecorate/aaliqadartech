@@ -12,6 +12,8 @@ import com.example.model.ArtisanPaymentCollection
 import com.example.model.ArtisanProgressEvent
 import com.example.model.CollectionVerificationStatus
 import com.example.model.DispatchReminder
+import com.example.model.HtOfficePayment
+import com.example.model.HtOfficePaymentUtils
 import com.example.model.PaymentMode
 import com.example.model.ProgressEventStatus
 import com.example.model.Toy
@@ -56,6 +58,7 @@ class ChildSyncRepository(
     private fun collectionsCol(motherUid: String) = userDoc(motherUid).collection("artisan_collections")
     private fun progressCol(motherUid: String) = userDoc(motherUid).collection("artisan_progress_events")
     private fun dispatchRemindersCol(motherUid: String) = userDoc(motherUid).collection("dispatch_reminders")
+    private fun htOfficePaymentsCol(motherUid: String) = userDoc(motherUid).collection("ht_office_payments")
 
     private fun requireUserId(): String {
         val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
@@ -208,6 +211,12 @@ class ChildSyncRepository(
             path = "users/$motherUid/dispatch_reminders",
             query = dispatchRemindersCol(motherUid).whereEqualTo("artisanId", artisanId)
         ) { list -> list.sortedBy { it.dispatchDateMillis } }
+
+    fun observeChildHtOfficePayments(motherUid: String, artisanId: String): Flow<List<HtOfficePayment>> =
+        observeQuery(
+            path = "users/$motherUid/ht_office_payments",
+            query = htOfficePaymentsCol(motherUid).whereEqualTo("artisanId", artisanId)
+        ) { list -> HtOfficePaymentUtils.sortDescending(list) }
 
     // --- Mother App: Link Code Generation & Child Device Revocation ---
     suspend fun generateArtisanLinkCode(artisan: Artisan): Result<String> {

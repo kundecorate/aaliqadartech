@@ -555,3 +555,55 @@ data class MaterialCalculationRecord(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class HtOfficePayment(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val mouze: String = "",
+    val refId: String = "",
+    val artisanName: String = "",
+    val accountNo: String = "",
+    val accountNoNormalized: String = "",
+    val artisanId: String = "",
+    val paymentDateText: String = "",
+    val paymentDateMillis: Long = 0L,
+    val amount: Double = 0.0,
+    val recordedByUid: String = "",
+    val recordedByName: String = "",
+    val recordedByRole: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+object HtOfficePaymentUtils {
+    fun normalizeAccountNo(raw: String): String =
+        raw.trim().replace(Regex("[\\s\\-]+"), "").uppercase()
+
+    fun normalizeRefId(raw: String): String =
+        raw.trim().replace(Regex("\\s+"), "")
+
+    fun dedupKey(refId: String, accountNo: String): String =
+        "${normalizeRefId(refId).uppercase()}|${normalizeAccountNo(accountNo)}"
+
+    fun deterministicDocId(refId: String, accountNo: String): String {
+        val cleanRef = normalizeRefId(refId).replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val cleanAcc = normalizeAccountNo(accountNo).replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val candidate = "htpay_${cleanRef}_${cleanAcc}"
+        if (candidate.length in 8..120) return candidate
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(dedupKey(refId, accountNo).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return "htpay_${digest.take(48)}"
+    }
+
+    fun sortDescending(items: List<HtOfficePayment>): List<HtOfficePayment> =
+        items.sortedWith(
+            compareByDescending<HtOfficePayment> { it.paymentDateMillis }
+                .thenByDescending { it.refId.toLongOrNull() ?: Long.MIN_VALUE }
+                .thenByDescending { it.refId }
+                .thenByDescending { it.createdAt?.seconds ?: 0L }
+        )
+}
+
+

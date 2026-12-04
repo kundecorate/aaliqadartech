@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -81,8 +84,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +108,8 @@ import com.example.model.AssignmentFinancialStatus
 import com.example.model.CollectionVerificationStatus
 import com.example.model.DispatchCalendarEngine
 import com.example.model.DispatchReminder
+import com.example.model.HtOfficePayment
+import com.example.model.HtOfficePaymentUtils
 import com.example.model.PaymentMode
 import com.example.model.ProgressEventStatus
 import com.example.model.Toy
@@ -156,6 +163,7 @@ fun ArtisanChildPortalScreen(
     collections: List<ArtisanPaymentCollection>,
     progressEvents: List<ArtisanProgressEvent>,
     dispatchReminders: List<DispatchReminder> = emptyList(),
+    htOfficePayments: List<HtOfficePayment> = emptyList(),
     ordersById: Map<String, ToyOrder> = emptyMap(),
     scheduleConfig: ArtisanScheduleConfig = ArtisanScheduleConfig(),
     shownPopupSlotsToday: Set<Int> = emptySet(),
@@ -260,7 +268,8 @@ fun ArtisanChildPortalScreen(
             item(key = "child_hero_banner") {
                 Card(
                     shape = RoundedCornerShape(24.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                    border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -471,28 +480,54 @@ fun ArtisanChildPortalScreen(
                                 color = if (totalPendingQty == 0L && totalAssignedQty > 0L) SuccessGreen else MaterialTheme.colorScheme.primary,
                                 trackColor = MaterialTheme.colorScheme.surfaceVariant
                             )
-                            Column(
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "$totalCompletedQty of $totalAssignedQty pcs completed",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "$totalPendingQty pcs pending",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    color = if (totalPendingQty > 0L) CoralWarm else SuccessGreen,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "${financialSummary.perOrder.size} assigned ${if (financialSummary.perOrder.size == 1) "order" else "orders"}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "$totalCompletedQty of $totalAssignedQty pcs completed",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "$totalPendingQty pcs pending",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        color = if (totalPendingQty > 0L) CoralWarm else SuccessGreen,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${financialSummary.perOrder.size} assigned ${if (financialSummary.perOrder.size == 1) "order" else "orders"}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                val context = LocalContext.current
+                                OutlinedButton(
+                                    onClick = {
+                                        val intent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://docs.google.com/forms/d/e/1FAIpQLSe-8Ec59IfoY-2qt5mRc8QmB_nrBCpBuIGdRSuIEaGJ_TTD4Q/viewform")
+                                        )
+                                        context.startActivity(intent)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(start = 8.dp)
+                                ) {
+                                    Text(
+                                        text = "Payment\nHelp",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        textAlign = TextAlign.Center,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -623,38 +658,25 @@ fun ArtisanChildPortalScreen(
                 }
             }
 
-            // Assigned Orders Section
+            // Assigned Orders Section (Collapsible Capsule, default false)
             if (selectedSection == ChildDashboardSection.ALL || selectedSection == ChildDashboardSection.ORDERS) {
-                item(key = "child_orders_header") {
-                    ChildSectionHeader(
-                        icon = Icons.Default.ShoppingBag,
-                        title = "My Assigned Orders",
-                        count = financialSummary.perOrder.size,
-                        accent = MaterialTheme.colorScheme.primary
+                item(key = "child_assigned_orders_capsule") {
+                    ChildAssignedOrdersCapsule(
+                        perOrder = financialSummary.perOrder,
+                        totalPendingQty = totalPendingQty,
+                        toys = toys,
+                        toyById = toyById,
+                        dispatchDateByAssignmentId = dispatchDateByAssignmentId,
+                        todayStartMillis = todayStart,
+                        onUpdateProgress = { progressTarget = it },
+                        onSubmitPayment = { collectTarget = it }
                     )
                 }
 
-                if (financialSummary.perOrder.isEmpty()) {
-                    item(key = "child_orders_empty") {
-                        EmptyStateCard(
-                            title = "No Assigned Orders Yet",
-                            subtitle = "Orders assigned to you on the Mother App will appear here automatically."
-                        )
-                    }
-                } else {
-                    items(financialSummary.perOrder, key = { it.assignment.id }) { status ->
-                        val toy = toyById[status.assignment.toyId]
-                            ?: toys.firstOrNull { it.toyName.equals(status.assignment.toyName, ignoreCase = true) }
-                        val dispatchDate = dispatchDateByAssignmentId[status.assignment.id] ?: 0L
-                        ChildAssignedOrderCard(
-                            status = status,
-                            toy = toy,
-                            dispatchDateMillis = dispatchDate,
-                            todayStartMillis = todayStart,
-                            onUpdateProgress = { progressTarget = status.assignment },
-                            onSubmitPayment = { collectTarget = status }
-                        )
-                    }
+                item(key = "child_ht_office_payments_capsule") {
+                    HtOfficeReceivedCapsule(
+                        payments = htOfficePayments
+                    )
                 }
             }
 
@@ -712,6 +734,8 @@ fun ArtisanChildPortalScreen(
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    shadowElevation = 2.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -870,8 +894,8 @@ private fun ChildAssignedOrderCard(
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
+        border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.5f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("child_order_card_${asg.id}")
@@ -1246,7 +1270,8 @@ private fun ChildCollectionSubmissionCard(col: ArtisanPaymentCollection) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f))
+        border = BorderStroke(1.2.dp, badgeColor.copy(alpha = 0.52f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1323,7 +1348,8 @@ private fun ChildProgressLogCard(evt: ArtisanProgressEvent) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.3f)),
+        border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.5f)),
+        shadowElevation = 4.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1394,8 +1420,8 @@ private fun ChildMetricTile(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.3f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        border = BorderStroke(1.3.dp, accent.copy(alpha = 0.55f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
     ) {
         Column(
             modifier = Modifier
@@ -1707,3 +1733,314 @@ fun PairChildDeviceDialog(
                 )
     }
 }
+
+@Composable
+private fun ChildAssignedOrdersCapsule(
+    perOrder: List<AssignmentFinancialStatus>,
+    totalPendingQty: Long,
+    toys: List<Toy>,
+    toyById: Map<String, Toy>,
+    dispatchDateByAssignmentId: Map<String, Long>,
+    todayStartMillis: Long,
+    onUpdateProgress: (ArtisanAssignment) -> Unit,
+    onSubmitPayment: (AssignmentFinancialStatus) -> Unit
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val secondaryAccent = MaterialTheme.colorScheme.secondary
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.4.dp, secondaryAccent.copy(alpha = 0.58f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("child_assigned_orders_capsule")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp)
+                    .clickable { expanded = !expanded }
+                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                    .testTag("child_assigned_orders_capsule_header"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(secondaryAccent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ShoppingBag,
+                            contentDescription = null,
+                            tint = secondaryAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "My Assigned Orders",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${perOrder.size} ${if (perOrder.size == 1) "order" else "orders"} • $totalPendingQty pcs pending",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (totalPendingQty > 0L) secondaryAccent else SuccessGreen
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = secondaryAccent.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = "${perOrder.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = secondaryAccent,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { expanded = !expanded },
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("child_assigned_orders_capsule_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (expanded) "Collapse My Assigned Orders" else "Expand My Assigned Orders",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    if (perOrder.isEmpty()) {
+                        EmptyStateCard(
+                            title = "No Assigned Orders Yet",
+                            subtitle = "Orders assigned to you on the Mother App will appear here automatically."
+                        )
+                    } else {
+                        perOrder.forEach { status ->
+                            val toy = toyById[status.assignment.toyId]
+                                ?: toys.firstOrNull { it.toyName.equals(status.assignment.toyName, ignoreCase = true) }
+                            val dispatchDate = dispatchDateByAssignmentId[status.assignment.id] ?: 0L
+                            ChildAssignedOrderCard(
+                                status = status,
+                                toy = toy,
+                                dispatchDateMillis = dispatchDate,
+                                todayStartMillis = todayStartMillis,
+                                onUpdateProgress = { onUpdateProgress(status.assignment) },
+                                onSubmitPayment = { onSubmitPayment(status) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HtOfficeReceivedCapsule(
+    payments: List<HtOfficePayment>
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val sortedPayments = remember(payments) {
+        HtOfficePaymentUtils.sortDescending(payments)
+    }
+    val totalAmount = remember(sortedPayments) {
+        sortedPayments.sumOf { it.amount }
+    }
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.4.dp, SuccessGreen.copy(alpha = 0.58f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("child_ht_office_capsule")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .testTag("child_ht_office_capsule_header"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(SuccessGreen.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AccountBalanceWallet,
+                            contentDescription = null,
+                            tint = SuccessGreen,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "Amount received from HT Office",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${sortedPayments.size} record(s) • Total ${formatInr(totalAmount)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (sortedPayments.isNotEmpty()) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("child_ht_office_capsule_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (expanded) "Collapse Amount received from HT Office" else "Expand Amount received from HT Office",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                    if (sortedPayments.isEmpty()) {
+                        Text(
+                            text = "No HT Office payments recorded for your Bank A/C yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "RefID",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Date",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1.2f)
+                            )
+                            Text(
+                                text = "Amount",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        sortedPayments.forEach { item ->
+                            val dateDisplay = item.paymentDateText.ifBlank {
+                                if (item.paymentDateMillis > 0L) formatDate(item.paymentDateMillis) else "-"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("child_ht_office_row_${item.refId}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = item.refId,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = dateDisplay,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1.2f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = formatInr(item.amount),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SuccessGreen
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
