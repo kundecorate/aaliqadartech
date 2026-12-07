@@ -9,7 +9,9 @@ import android.net.Uri
 import android.util.Base64
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -17,12 +19,15 @@ object PhotoSyncCodec {
     const val MAX_FIRESTORE_PHOTO_LENGTH = 250_000
     private const val TARGET_MAX_DIMENSION = 384
     private const val FALLBACK_MAX_DIMENSION = 256
+    private const val TINY_FALLBACK_MAX_DIMENSION = 160
     private const val TARGET_MAX_BYTES = 100_000
+    private const val MAX_INPUT_STREAM_BYTES = 24 * 1024 * 1024
 
     fun isLocalDeviceUri(uri: String?): Boolean {
         val trimmed = uri?.trim().orEmpty()
         return trimmed.startsWith("content://", ignoreCase = true) ||
-            trimmed.startsWith("file://", ignoreCase = true)
+            trimmed.startsWith("file://", ignoreCase = true) ||
+            trimmed.startsWith("/")
     }
 
     fun isSyncedDataUri(uri: String?): Boolean {
@@ -36,10 +41,25 @@ object PhotoSyncCodec {
         if (!isSyncedDataUri(trimmed)) return null
         val commaIndex = trimmed.indexOf(',')
         if (commaIndex <= 0 || commaIndex >= trimmed.lastIndex) return null
-        val base64Part = trimmed.substring(commaIndex + 1)
+        val base64Part = trimmed.substring(commaIndex + 1).filterNot { it.isWhitespace() }
+        if (base64Part.isEmpty()) return null
         return try {
             Base64.decode(base64Part, Base64.DEFAULT)
         } catch (_: IllegalArgumentException) {
+            try {
+                Base64.decode(base64Part, Base64.URL_SAFE)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+    }
+
+    fun decodeDataUriToBitmap(uri: String?): Bitmap? {
+        val bytes = decodeDataUriToBytes(uri) ?: return null
+        if (bytes.isEmpty()) return null
+        return try {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (_: Exception) {
             null
         }
     }
@@ -55,26 +75,73 @@ object PhotoSyncCodec {
         if (!isLocalDeviceUri(trimmed)) {
             return trimmed.takeIf { it.length <= MAX_FIRESTORE_PHOTO_LENGTH }
         }
-        return encodeUriToDataUri(context, trimmed.toUri())
+        val parsedUri = if (trimmed.startsWith("/")) {
+            Uri.fromFile(File(trimmed))
+        } else {
+            trimmed.toUri()
+        }
+        return encodeUriToDataUri(context, parsedUri)
     }
 
     fun encodeIfLocalReadable(context: Context, photoUri: String?): String? {
         val trimmed = photoUri?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (!isLocalDeviceUri(trimmed)) return null
-        return encodeUriToDataUri(context, trimmed.toUri())
+        val parsedUri = if (trimmed.startsWith("/")) {
+            Uri.fromFile(File(trimmed))
+        } else {
+            trimmed.toUri()
+        }
+        return encodeUriToDataUri(context, parsedUri)
+    }
+
+    private fun readUriBytesOnce(context: Context, uri: Uri): ByteArray? {
+        val resolver = context.contentResolver
+        val fromResolver = try {
+            resolver.openInputStream(uri)?.use { stream ->
+                readStreamWithCap(stream)
+            }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+        if (fromResolver != null && fromResolver.isNotEmpty()) {
+            return fromResolver
+        }
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val filePath = uri.path ?: return null
+            return try {
+                val file = File(filePath)
+                if (file.exists() && file.length() <= MAX_INPUT_STREAM_BYTES) file.readBytes() else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return null
+    }
+
+    private fun readStreamWithCap(stream: java.io.InputStream): ByteArray? {
+        val buffer = ByteArrayOutputStream()
+        val chunk = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = stream.read(chunk)
+            if (read <= 0) break
+            total += read
+            if (total > MAX_INPUT_STREAM_BYTES) return null
+            buffer.write(chunk, 0, read)
+        }
+        return buffer.toByteArray()
     }
 
     private fun encodeUriToDataUri(context: Context, uri: Uri): String? {
         return try {
-            val resolver = context.contentResolver
+            val rawBytes = readUriBytesOnce(context, uri) ?: return null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: return null
-
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-            val orientation = resolver.openInputStream(uri)?.use { exifStream ->
+            val orientation = ByteArrayInputStream(rawBytes).use { exifStream ->
                 try {
                     ExifInterface(exifStream).getAttributeInt(
                         ExifInterface.TAG_ORIENTATION,
@@ -83,7 +150,7 @@ object PhotoSyncCodec {
                 } catch (_: Exception) {
                     ExifInterface.ORIENTATION_NORMAL
                 }
-            } ?: ExifInterface.ORIENTATION_NORMAL
+            }
 
             val sampleSize = calculateInSampleSize(
                 bounds.outWidth,
@@ -94,9 +161,8 @@ object PhotoSyncCodec {
                 inSampleSize = sampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            val decoded = resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: return null
+            val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+                ?: return null
 
             val oriented = applyExifOrientation(decoded, orientation)
             if (oriented !== decoded) decoded.recycle()
@@ -110,8 +176,17 @@ object PhotoSyncCodec {
                 if (smaller !== primaryBitmap) {
                     primaryBitmap.recycle()
                 }
-                compressedBytes = compressToTargetBytes(smaller, intArrayOf(64, 50, 38), allowOversize = true)
-                smaller.recycle()
+                compressedBytes = compressToTargetBytes(smaller, intArrayOf(64, 50, 38))
+                if (compressedBytes == null) {
+                    val tiny = scaleDownIfNeeded(smaller, TINY_FALLBACK_MAX_DIMENSION)
+                    if (tiny !== smaller) {
+                        smaller.recycle()
+                    }
+                    compressedBytes = compressToTargetBytes(tiny, intArrayOf(50, 36, 26), allowOversize = true)
+                    tiny.recycle()
+                } else {
+                    smaller.recycle()
+                }
             } else {
                 primaryBitmap.recycle()
             }

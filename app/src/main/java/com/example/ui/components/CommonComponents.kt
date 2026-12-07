@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.view.WindowManager
@@ -56,6 +57,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
@@ -77,6 +79,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
@@ -106,6 +109,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -149,7 +153,10 @@ import com.example.model.formatDate
 import com.example.ui.theme.CoralWarm
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -614,20 +621,44 @@ fun MediaPickerField(
     compact: Boolean = false
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var permissionMessage by remember { mutableStateOf<String?>(null) }
+    var isProcessingPhoto by remember { mutableStateOf(false) }
+    var previewLoadFailed by remember(photoUri) { mutableStateOf(false) }
+
+    fun handlePickedUri(uri: Uri) {
+        permissionMessage = null
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: Exception) {
+            // PhotoPicker or FileProvider URIs may not support persistable grants; immediate encoding handles durability.
+        }
+        val rawString = uri.toString()
+        scope.launch {
+            isProcessingPhoto = true
+            val durableUri = withContext(Dispatchers.IO) {
+                PhotoSyncCodec.encodeForFirestoreSync(context, rawString) ?: rawString
+            }
+            isProcessingPhoto = false
+            onPhotoSelected(durableUri)
+        }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        uri?.let { onPhotoSelected(it.toString()) }
+        uri?.let(::handlePickedUri)
     }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         if (success) {
-            pendingCameraUri?.let { onPhotoSelected(it.toString()) }
+            pendingCameraUri?.let(::handlePickedUri)
         }
     }
 
@@ -664,35 +695,61 @@ fun MediaPickerField(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
         ) {
-            if (!photoUri.isNullOrBlank()) {
-                val photoModel = rememberSyncedPhotoModel(photoUri)
-                AsyncImage(
-                    model = photoModel,
-                    contentDescription = label,
-                    modifier = Modifier
-                        .size(previewSize)
-                        .clip(previewShape)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, previewShape),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Surface(
-                    shape = previewShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(previewSize)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.PhotoLibrary,
-                            contentDescription = "No photo selected",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+            Box(
+                modifier = Modifier
+                    .size(previewSize)
+                    .clip(previewShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(
+                        1.dp,
+                        if (previewLoadFailed) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                        previewShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isProcessingPhoto) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else if (!photoUri.isNullOrBlank()) {
+                    val photoModel = rememberSyncedPhotoModel(photoUri)
+                    AsyncImage(
+                        model = photoModel,
+                        contentDescription = label,
+                        onSuccess = { previewLoadFailed = false },
+                        onError = { previewLoadFailed = true },
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                    if (previewLoadFailed) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.BrokenImage,
+                                contentDescription = "Photo unavailable",
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.PhotoLibrary,
+                        contentDescription = "No photo selected",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
+                        enabled = !isProcessingPhoto,
                         onClick = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -705,6 +762,7 @@ fun MediaPickerField(
                         Text("Gallery")
                     }
                     OutlinedButton(
+                        enabled = !isProcessingPhoto,
                         onClick = {
                             permissionMessage = null
                             val hasPerm = ContextCompat.checkSelfPermission(
@@ -731,6 +789,13 @@ fun MediaPickerField(
                         )
                     }
                 }
+                if (previewLoadFailed && !photoUri.isNullOrBlank()) {
+                    Text(
+                        text = "Saved photo link is unavailable on this device. Re-select from Gallery or Camera.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 if (permissionMessage != null) {
                     Text(
                         text = permissionMessage ?: "",
@@ -752,11 +817,16 @@ private fun createPhotoFileUri(context: Context): Uri {
 @Composable
 fun rememberSyncedPhotoModel(photoUri: String?, fallbackRes: Int? = null): Any? {
     return remember(photoUri, fallbackRes) {
+        val trimmed = photoUri?.trim()
         when {
-            photoUri.isNullOrBlank() -> fallbackRes
-            PhotoSyncCodec.isSyncedDataUri(photoUri) ->
-                PhotoSyncCodec.decodeDataUriToBytes(photoUri) ?: fallbackRes
-            else -> photoUri
+            trimmed.isNullOrEmpty() -> fallbackRes
+            PhotoSyncCodec.isSyncedDataUri(trimmed) ->
+                PhotoSyncCodec.decodeDataUriToBitmap(trimmed)
+                    ?: PhotoSyncCodec.decodeDataUriToBytes(trimmed)
+                    ?: fallbackRes
+            trimmed.startsWith("/") ->
+                File(trimmed).takeIf { it.exists() } ?: fallbackRes
+            else -> trimmed
         }
     }
 }
@@ -1475,13 +1545,19 @@ fun CollapsibleSectionCapsule(
     badgeText: String? = null,
     badgeContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     badgeContentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    borderColor: Color? = null,
+    borderStroke: BorderStroke? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val effectiveBorder = borderStroke ?: (
+        if (borderColor != null) BorderStroke(1.4.dp, borderColor.copy(alpha = 0.65f))
+        else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f))
+    )
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        border = effectiveBorder,
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

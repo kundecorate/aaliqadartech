@@ -652,6 +652,7 @@ private fun ToyCard(
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -846,6 +847,7 @@ private fun MaterialCard(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -951,20 +953,20 @@ private fun ToyFormDialog(
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var toyName by remember { mutableStateOf(editingToy?.toyName ?: "") }
-    var toyCode by remember { mutableStateOf(editingToy?.toyCode ?: "") }
-    var priceText by remember { mutableStateOf(editingToy?.price?.toString() ?: "") }
-    var photoUri by remember { mutableStateOf(editingToy?.photoUri) }
-    var heightText by remember { mutableStateOf(editingToy?.height?.toString() ?: "") }
-    var heightUnit by remember { mutableStateOf(editingToy?.heightUnit ?: "cm") }
-    var widthText by remember { mutableStateOf(editingToy?.width?.toString() ?: "") }
-    var widthUnit by remember { mutableStateOf(editingToy?.widthUnit ?: "cm") }
-    var selectedCategory by remember(categories) {
+    var toyName by remember(editingToy?.id) { mutableStateOf(editingToy?.toyName ?: "") }
+    var toyCode by remember(editingToy?.id) { mutableStateOf(editingToy?.toyCode ?: "") }
+    var priceText by remember(editingToy?.id) { mutableStateOf(editingToy?.price?.toString() ?: "") }
+    var photoUri by remember(editingToy?.id) { mutableStateOf(editingToy?.photoUri) }
+    var heightText by remember(editingToy?.id) { mutableStateOf(editingToy?.height?.toString() ?: "") }
+    var heightUnit by remember(editingToy?.id) { mutableStateOf(editingToy?.heightUnit ?: "cm") }
+    var widthText by remember(editingToy?.id) { mutableStateOf(editingToy?.width?.toString() ?: "") }
+    var widthUnit by remember(editingToy?.id) { mutableStateOf(editingToy?.widthUnit ?: "cm") }
+    var selectedCategory by remember(categories, editingToy?.id) {
         mutableStateOf(
             categories.firstOrNull { it.id == editingToy?.categoryId } ?: categories.firstOrNull()
         )
     }
-    var selectedMaterialIds by remember {
+    var selectedMaterialIds by remember(editingToy?.id) {
         mutableStateOf(editingToy?.materialsUsed?.map { it.materialId }?.toSet() ?: emptySet())
     }
 
@@ -1243,6 +1245,7 @@ private fun ToyFormDialog(
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                         shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

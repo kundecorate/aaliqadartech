@@ -2006,6 +2006,7 @@ class CrochetCraftRepository(
                     artisanId = ref.id,
                     artisanName = artisanName.trim(),
                     dobMillis = dobMillis,
+                    warasMillis = warasMillis,
                     active = active
                 )
                 linkUnmatchedHtOfficePayments(workspaceUid, ref.id, accountNo.trim())
@@ -2041,6 +2042,7 @@ class CrochetCraftRepository(
                     artisanId = editingId,
                     artisanName = artisanName.trim(),
                     dobMillis = dobMillis,
+                    warasMillis = warasMillis,
                     active = active
                 )
                 linkUnmatchedHtOfficePayments(targetUid, editingId, accountNo.trim())
@@ -2108,30 +2110,35 @@ class CrochetCraftRepository(
     override suspend fun syncArtisanBirthdays(artisans: List<Artisan>): Result<Unit> {
         return try {
             val actorUid = requireUserId()
-            val withDob = artisans.filter { it.id.isNotBlank() && it.dobMillis != null }
-            if (withDob.isEmpty()) return Result.success(Unit)
-            val existingByOwnerAndId = mutableMapOf<String, Long?>()
+            val withCelebration = artisans.filter {
+                it.id.isNotBlank() && (it.dobMillis != null || it.warasMillis != null)
+            }
+            if (withCelebration.isEmpty()) return Result.success(Unit)
+            val existingByOwnerAndId = mutableMapOf<String, Pair<Long?, Long?>>()
             val workspaceUid = resolveWorkspaceUid()
-            val owners = (withDob.mapNotNull { it.userId.takeIf(String::isNotBlank) } + workspaceUid).distinct()
+            val owners = (withCelebration.mapNotNull { it.userId.takeIf(String::isNotBlank) } + workspaceUid).distinct()
             for (owner in owners) {
                 runCatching {
                     artisanBirthdaysCol(owner).get().await().documents.forEach { doc ->
-                        existingByOwnerAndId["$owner/${doc.id}"] = doc.getLong("dobMillis")
+                        existingByOwnerAndId["$owner/${doc.id}"] =
+                            doc.getLong("dobMillis") to doc.getLong("warasMillis")
                     }
                 }
             }
-            for (chunk in withDob.chunked(200)) {
+            for (chunk in withCelebration.chunked(200)) {
                 val batch = db.batch()
                 var writes = 0
                 for (artisan in chunk) {
                     val targetOwner = artisan.userId.ifBlank { workspaceUid }
                     val key = "$targetOwner/${artisan.id}"
-                    if (!existingByOwnerAndId.containsKey(key) || existingByOwnerAndId[key] != artisan.dobMillis) {
+                    val currentDates = artisan.dobMillis to artisan.warasMillis
+                    if (!existingByOwnerAndId.containsKey(key) || existingByOwnerAndId[key] != currentDates) {
                         val payload = buildArtisanBirthdayPayload(
                             ownerUid = targetOwner,
                             artisanId = artisan.id,
                             artisanName = artisan.artisanName,
                             dobMillis = artisan.dobMillis,
+                            warasMillis = artisan.warasMillis,
                             active = artisan.active
                         )
                         batch.set(artisanBirthdaysCol(targetOwner).document(artisan.id), payload)
@@ -2155,6 +2162,7 @@ class CrochetCraftRepository(
         artisanId: String,
         artisanName: String,
         dobMillis: Long?,
+        warasMillis: Long?,
         active: Boolean
     ): Map<String, Any> {
         val cleanName = artisanName.trim().take(100).ifBlank { "Artisan" }
@@ -2168,6 +2176,9 @@ class CrochetCraftRepository(
         if (dobMillis != null) {
             map["dobMillis"] = dobMillis
         }
+        if (warasMillis != null) {
+            map["warasMillis"] = warasMillis
+        }
         return map
     }
 
@@ -2176,18 +2187,20 @@ class CrochetCraftRepository(
         artisanId: String,
         artisanName: String,
         dobMillis: Long?,
+        warasMillis: Long?,
         active: Boolean
     ) {
         if (artisanId.isBlank()) return
         runCatching {
             val birthdayRef = artisanBirthdaysCol(ownerUid).document(artisanId)
-            if (dobMillis != null) {
+            if (dobMillis != null || warasMillis != null) {
                 birthdayRef.set(
                     buildArtisanBirthdayPayload(
                         ownerUid = ownerUid,
                         artisanId = artisanId,
                         artisanName = artisanName,
                         dobMillis = dobMillis,
+                        warasMillis = warasMillis,
                         active = active
                     )
                 ).await()

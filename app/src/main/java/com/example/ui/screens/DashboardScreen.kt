@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Calculate
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
@@ -94,22 +94,21 @@ import com.example.model.UserRole
 import com.example.model.currentLocalDaytimeGreeting
 import com.example.model.formatDate
 import com.example.model.formatInr
-import com.example.model.MisriCalendarEngine
 import com.example.ui.components.AppFormDialog
 import com.example.ui.components.BirthdayCelebrationBanner
 import com.example.ui.components.BirthdayWishDialog
 import com.example.ui.components.CompactFormTextField
-import com.example.ui.components.DawoodiBohraMiqaatCalendarDialog
+import com.example.ui.components.DawoodiBohraDateDisplayChip
 import com.example.ui.components.OtherUsersBirthdayBanner
+import com.example.ui.components.OtherUsersWarasBanner
+import com.example.ui.components.WarasCelebrationBanner
+import com.example.ui.components.WarasWishDialog
 import com.example.ui.components.bringIntoViewOnIme
 import com.example.ui.components.formatRecordedByLabel
 import com.example.ui.theme.CoralWarm
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.delay
 
 enum class AppTab(val label: String) {
@@ -154,6 +153,10 @@ fun DashboardScreen(
     val fulfillmentRatio = if (totalOrderedQty > 0L) {
         (totalDispatchedQty.toFloat() / totalOrderedQty.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val (activeOrders, completedOrders) = remember(orders) {
+        orders.partition { (it.quantity - it.dispatchedQty) > 0L }
+    }
+    var showAllActiveOrders by rememberSaveable { mutableStateOf(false) }
     val pendingCollections = collections.filter {
         it.verificationStatusEnum == CollectionVerificationStatus.PENDING_VERIFICATION
     }
@@ -162,6 +165,7 @@ fun DashboardScreen(
     }
     var rejectingCollection by remember { mutableStateOf<ArtisanPaymentCollection?>(null) }
     var wishTargetArtisan by remember { mutableStateOf<Artisan?>(null) }
+    var warasWishTargetArtisan by remember { mutableStateOf<Artisan?>(null) }
     var quickActionsExpanded by rememberSaveable { mutableStateOf(false) }
 
     var currentDayKey by remember { mutableStateOf(DispatchCalendarEngine.formatLocalDateKey()) }
@@ -187,6 +191,18 @@ fun DashboardScreen(
     }
     val birthdayAdminName = remember(userProfile, usersById, birthdayArtisansToday) {
         BirthdayWishEngine.resolveAdminDisplayName(userProfile, usersById, birthdayArtisansToday.firstOrNull())
+    }
+    val warasArtisansToday = remember(artisans, currentDayKey) {
+        BirthdayWishEngine.warasArtisansToday(artisans)
+    }
+    val otherWarasArtisansToday = remember(artisans, currentDayKey, userProfile?.email) {
+        BirthdayWishEngine.otherWarasArtisansToday(
+            artisans = artisans,
+            excludeEmail = userProfile?.email
+        )
+    }
+    val warasAdminName = remember(userProfile, usersById, warasArtisansToday) {
+        BirthdayWishEngine.resolveAdminDisplayName(userProfile, usersById, warasArtisansToday.firstOrNull())
     }
 
     Box(
@@ -252,7 +268,10 @@ fun DashboardScreen(
             }
 
             item(key = "dashboard_dawoodi_bohra_date_chip") {
-                DawoodiBohraDateDisplayChip()
+                DawoodiBohraDateDisplayChip(
+                    chipTestTag = "dashboard_dawoodi_bohra_date_chip",
+                    dateTextTestTag = "dashboard_misri_date_text"
+                )
             }
 
             if (effectiveRole == UserRole.ADMIN) {
@@ -265,13 +284,33 @@ fun DashboardScreen(
                         )
                     }
                 }
-            } else if (otherBirthdayArtisansToday.isNotEmpty()) {
-                item(key = "dashboard_other_users_birthday_banner") {
-                    OtherUsersBirthdayBanner(
-                        birthdayArtisans = otherBirthdayArtisansToday,
-                        adminName = birthdayAdminName,
-                        onOpenWishDialog = { wishTargetArtisan = it }
-                    )
+                if (warasArtisansToday.isNotEmpty()) {
+                    item(key = "dashboard_waras_banner") {
+                        WarasCelebrationBanner(
+                            warasArtisans = warasArtisansToday,
+                            adminName = warasAdminName,
+                            onOpenWishDialog = { warasWishTargetArtisan = it }
+                        )
+                    }
+                }
+            } else {
+                if (otherBirthdayArtisansToday.isNotEmpty()) {
+                    item(key = "dashboard_other_users_birthday_banner") {
+                        OtherUsersBirthdayBanner(
+                            birthdayArtisans = otherBirthdayArtisansToday,
+                            adminName = birthdayAdminName,
+                            onOpenWishDialog = { wishTargetArtisan = it }
+                        )
+                    }
+                }
+                if (otherWarasArtisansToday.isNotEmpty()) {
+                    item(key = "dashboard_other_users_waras_banner") {
+                        OtherUsersWarasBanner(
+                            warasArtisans = otherWarasArtisansToday,
+                            adminName = warasAdminName,
+                            onOpenWishDialog = { warasWishTargetArtisan = it }
+                        )
+                    }
                 }
             }
 
@@ -677,61 +716,254 @@ fun DashboardScreen(
                 }
             }
 
-            if (orders.isNotEmpty()) {
+            if (activeOrders.isNotEmpty()) {
                 item {
                     Text(
-                        text = "Recent Production Orders",
+                        text = "Active Production Orders (${activeOrders.size})",
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
-                items(orders.take(4), key = { "${it.userId}:${it.id}" }) { order ->
+                val displayedActiveOrders = if (showAllActiveOrders) activeOrders else activeOrders.take(3)
+                items(displayedActiveOrders, key = { "${it.userId}:${it.id}" }) { order ->
                     val recordedBy = formatRecordedByLabel(
                         order.recordedByName, order.recordedByRole, order.recordedByUid, order.userId, usersById
                     )
+                    val pendingQty = (order.quantity - order.dispatchedQty).coerceAtLeast(0L)
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFFFDF0E5),
+                                border = BorderStroke(1.2.dp, Color(0xFFECCDB8)),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Text(
-                                    text = "${order.orderCode} • ${order.toyName}",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = order.orderCode,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 14.sp,
+                                        lineHeight = 17.sp,
+                                        letterSpacing = 0.3.sp
+                                    ),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF3E2723),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
-                                Text(
-                                    text = "Ordered ${formatDate(order.orderDateMillis)} • Due ${formatDate(order.desiredDispatchDateMillis)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (recordedBy != null) {
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
                                     Text(
-                                        text = recordedBy,
-                                        style = MaterialTheme.typography.labelSmall,
+                                        text = order.toyName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Ordered ${formatDate(order.orderDateMillis)} • Due ${formatDate(order.desiredDispatchDateMillis)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (recordedBy != null) {
+                                        Text(
+                                            text = recordedBy,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        horizontalAlignment = Alignment.End
+                                    ) {
+                                        Text(
+                                            text = "Bal: $pendingQty",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Text(
+                                            text = "${order.dispatchedQty}/${order.quantity} disp.",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (activeOrders.size > 3) {
+                    item(key = "dashboard_active_orders_show_more") {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            TextButton(
+                                onClick = { showAllActiveOrders = !showAllActiveOrders },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .testTag("dashboard_active_orders_show_more")
+                            ) {
+                                Icon(
+                                    imageVector = if (showAllActiveOrders) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (showAllActiveOrders) "Show Less" else "Show More (${activeOrders.size - 3} more)")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (completedOrders.isNotEmpty()) {
+                item(key = "dashboard_completed_orders_capsule") {
+                    var completedExpanded by rememberSaveable { mutableStateOf(false) }
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.45f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dashboard_completed_orders_capsule")
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { completedExpanded = !completedExpanded }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = SuccessGreen.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = "Orders Completed",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SuccessGreen,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${completedOrders.size} orders",
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                IconButton(
+                                    onClick = { completedExpanded = !completedExpanded },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (completedExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (completedExpanded) "Collapse completed orders" else "Expand completed orders",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text(
-                                    text = "${order.dispatchedQty}/${order.quantity}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                            AnimatedVisibility(visible = completedExpanded) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                                    completedOrders.forEach { order ->
+                                        val recordedBy = formatRecordedByLabel(
+                                            order.recordedByName, order.recordedByRole, order.recordedByUid, order.userId, usersById
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                            border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.30f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(12.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "${order.orderCode} • ${order.toyName}",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "Completed & Dispatched ${formatDate(order.desiredDispatchDateMillis)}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    if (recordedBy != null) {
+                                                        Text(
+                                                            text = recordedBy,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = SuccessGreen.copy(alpha = 0.16f)
+                                                ) {
+                                                    Text(
+                                                        text = "${order.dispatchedQty}/${order.quantity}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontFamily = JetBrainsMonoFontFamily,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = SuccessGreen,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -853,6 +1085,17 @@ fun DashboardScreen(
             onDismiss = { wishTargetArtisan = null }
         )
     }
+
+    warasWishTargetArtisan?.let { celebrant ->
+        val dialogAdminName = remember(userProfile, usersById, celebrant.id) {
+            BirthdayWishEngine.resolveAdminDisplayName(userProfile, usersById, celebrant)
+        }
+        WarasWishDialog(
+            artisan = celebrant,
+            adminName = dialogAdminName,
+            onDismiss = { warasWishTargetArtisan = null }
+        )
+    }
 }
 
 @Composable
@@ -962,123 +1205,6 @@ private data class DashboardQuickAction(
     val tab: AppTab,
     val tag: String
 )
-
-@Composable
-fun DawoodiBohraDateDisplayChip(
-    modifier: Modifier = Modifier
-) {
-    val todayMillis = remember { BirthdayWishEngine.todayUtcMidnightMillis() }
-    val todayMisri = remember(todayMillis) { MisriCalendarEngine.toMisriDate(todayMillis) }
-    val todayMiqaats = remember(todayMisri) { MisriCalendarEngine.getMiqaatsForDate(todayMisri) }
-    val monthMiqaatCount = remember(todayMisri.monthNumber) {
-        MisriCalendarEngine.getMiqaatsForMonth(todayMisri.monthNumber).size
-    }
-    var showCalendarDialog by remember { mutableStateOf(false) }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.4.dp, CoralWarm.copy(alpha = 0.62f)),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 4.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
-            .clickable { showCalendarDialog = true }
-            .testTag("dashboard_dawoodi_bohra_date_chip")
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            CoralWarm.copy(alpha = 0.16f),
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.22f),
-                            MaterialTheme.colorScheme.surface
-                        )
-                    )
-                )
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(CoralWarm.copy(alpha = 0.20f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CalendarMonth,
-                            contentDescription = "Open Dawoodi Bohra calendar and Miqaats",
-                            tint = CoralWarm,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.padding(end = 8.dp)
-                    ) {
-                        Text(
-                            text = "Dawoodi Bohra Calendar",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            fontWeight = FontWeight.SemiBold,
-                            color = CoralWarm
-                        )
-                        Text(
-                            text = todayMisri.formatted,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("dashboard_misri_date_text")
-                        )
-                        if (todayMiqaats.isNotEmpty()) {
-                            Text(
-                                text = todayMiqaats.joinToString(" • ") { it.title },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = CoralWarm,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = CoralWarm.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = "$monthMiqaatCount Miqaats",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = CoralWarm,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
-    }
-
-    if (showCalendarDialog) {
-        DawoodiBohraMiqaatCalendarDialog(
-            initialMillis = todayMillis,
-            onDismissRequest = { showCalendarDialog = false }
-        )
-    }
-}
 
 
 

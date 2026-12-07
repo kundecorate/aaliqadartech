@@ -2,11 +2,13 @@ package com.example
 
 import com.example.model.ArtisanAssignment
 import com.example.model.ArtisanPaymentCollection
+import com.example.model.ArtisanProgressEvent
 import com.example.model.CollectionVerificationStatus
 import com.example.model.DispatchLineItem
 import com.example.model.OrderDispatch
 import com.example.model.OrderStatus
 import com.example.model.PaymentMode
+import com.example.model.ProgressEventStatus
 import com.example.model.ReportAggregator
 import com.example.model.ReportGroupBy
 import com.example.model.ReportPeriodFilter
@@ -379,5 +381,47 @@ class ValidatorsAndReportTest {
         assertEquals("Good Afternoon", resolveDaytimeGreeting(16))
         assertEquals("Good Evening", resolveDaytimeGreeting(17))
         assertEquals("Good Evening", resolveDaytimeGreeting(22))
+    }
+
+    @Test
+    fun `verified progress updates reduce pending pieces without double counting dispatches`() {
+        val assignment = ArtisanAssignment(
+            id = "a1", orderId = "o1", orderCode = "ORD-1", toyId = "t1", toyName = "Bunny",
+            artisanId = "art1", artisanName = "Amina", qtyAssigned = 20, completedQty = 0
+        )
+        val events = listOf(
+            ArtisanProgressEvent(
+                id = "e1", artisanId = "art1", assignmentId = "a1", orderId = "o1",
+                qtyCompletedDelta = 6, status = ProgressEventStatus.ACKNOWLEDGED.name
+            ),
+            ArtisanProgressEvent(
+                id = "e2", artisanId = "art1", assignmentId = "a1", orderId = "o1",
+                qtyCompletedDelta = 4, status = ProgressEventStatus.PENDING_REVIEW.name
+            ),
+            ArtisanProgressEvent(
+                id = "e3", artisanId = "art1", assignmentId = "a1", orderId = "o1",
+                qtyCompletedDelta = 3, status = ProgressEventStatus.DISMISSED.name
+            )
+        )
+
+        val beforeDispatch = Validators.computeAssignmentProductionProgress(assignment, events)
+        assertEquals(6L, beforeDispatch.completedQty)
+        assertEquals(14L, beforeDispatch.pendingPiecesQty)
+
+        // When those 6 ready pcs are dispatched (completedQty = 6), pending stays 14 (not double-counted)
+        val afterPartialDispatch = Validators.computeAssignmentProductionProgress(
+            assignment.copy(completedQty = 6),
+            events
+        )
+        assertEquals(6L, afterPartialDispatch.completedQty)
+        assertEquals(14L, afterPartialDispatch.pendingPiecesQty)
+
+        // When more pcs are dispatched directly beyond verified progress (completedQty = 15), pending is 5
+        val afterExtraDispatch = Validators.computeAssignmentProductionProgress(
+            assignment.copy(completedQty = 15),
+            events
+        )
+        assertEquals(15L, afterExtraDispatch.completedQty)
+        assertEquals(5L, afterExtraDispatch.pendingPiecesQty)
     }
 }

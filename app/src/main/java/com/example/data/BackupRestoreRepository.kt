@@ -342,19 +342,25 @@ class BackupRestoreRepository(
                     batcher.set(ref, BackupPayloadMapper.artisanCreatePayload(item, workspaceUid, serverTs), approxBytes = estBytes)
                     createdCount++
                 }
-                if (item.dobMillis != null) {
+                if (item.dobMillis != null || item.warasMillis != null) {
                     val targetOwner = existing?.ownerUid?.ifBlank { workspaceUid } ?: workspaceUid
                     val bdayRef = userDoc(targetOwner).collection("artisan_birthdays").document(item.id)
+                    val bdayPayload = mutableMapOf<String, Any>(
+                        "userId" to targetOwner,
+                        "artisanId" to item.id,
+                        "artisanName" to item.artisanName.trim().take(100).ifBlank { "Artisan" },
+                        "active" to item.active,
+                        "updatedAt" to serverTs
+                    )
+                    if (item.dobMillis != null) {
+                        bdayPayload["dobMillis"] = item.dobMillis
+                    }
+                    if (item.warasMillis != null) {
+                        bdayPayload["warasMillis"] = item.warasMillis
+                    }
                     batcher.set(
                         bdayRef,
-                        mapOf(
-                            "userId" to targetOwner,
-                            "artisanId" to item.id,
-                            "artisanName" to item.artisanName.trim().take(100).ifBlank { "Artisan" },
-                            "dobMillis" to item.dobMillis,
-                            "active" to item.active,
-                            "updatedAt" to serverTs
-                        ),
+                        bdayPayload,
                         approxBytes = 256
                     )
                 }

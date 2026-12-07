@@ -106,6 +106,7 @@ import com.example.ui.components.BirthdayCelebrationPopupDialog
 import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.CrochetTopBar
 import com.example.ui.components.DispatchReminderPopupDialog
+import com.example.ui.components.WarasCelebrationPopupDialog
 import com.example.ui.screens.ActivationCodesScreen
 import com.example.ui.screens.AppTab
 import com.example.ui.screens.ArtisanChildPortalScreen
@@ -198,6 +199,7 @@ fun MainAppShell(currentUserId: String) {
     val artisanScheduleConfig by viewModel.artisanScheduleConfig.collectAsStateWithLifecycle()
     val shownPopupSlotsToday by viewModel.shownPopupSlotsToday.collectAsStateWithLifecycle()
     val seenBirthdayPopupRecord by viewModel.seenBirthdayPopupRecord.collectAsStateWithLifecycle()
+    val seenWarasPopupRecord by viewModel.seenWarasPopupRecord.collectAsStateWithLifecycle()
     val activeReminderPopup by viewModel.activeReminderPopup.collectAsStateWithLifecycle()
     val reportSummary by viewModel.reportSummary.collectAsStateWithLifecycle()
     val reportFilters by viewModel.reportFilters.collectAsStateWithLifecycle()
@@ -334,6 +336,38 @@ fun MainAppShell(currentUserId: String) {
         isUnlocked &&
         !birthdayPopupDismissed &&
         popupBirthdayArtisans.isNotEmpty() &&
+        !showSignOutDialog
+
+    var warasPopupDismissed by rememberSaveable(
+        currentUserId,
+        isUnlocked,
+        previewChildArtisan?.id
+    ) {
+        mutableStateOf(false)
+    }
+    val popupWarasArtisans = remember(
+        isChildMode,
+        previewChildArtisan,
+        childArtisanProfile,
+        artisansState,
+        seenWarasPopupRecord
+    ) {
+        val todaysWarasCelebrants = BirthdayWishEngine.resolveStartupWarasCelebrants(
+            isChildMode = isChildMode,
+            childArtisan = previewChildArtisan ?: childArtisanProfile,
+            teamArtisans = (artisansState as? UiState.Success)?.data
+        )
+        BirthdayWishEngine.filterUnseenCelebrants(
+            celebrants = todaysWarasCelebrants,
+            seenRecord = seenWarasPopupRecord,
+            todayDateKey = DispatchCalendarEngine.formatLocalDateKey()
+        )
+    }
+    val showWarasPopup = isActivated &&
+        isUnlocked &&
+        !showBirthdayPopup &&
+        !warasPopupDismissed &&
+        popupWarasArtisans.isNotEmpty() &&
         !showSignOutDialog
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -691,6 +725,7 @@ fun MainAppShell(currentUserId: String) {
                                     onDeleteArtisan = viewModel::deleteArtisan,
                                     onRecordCollection = viewModel::recordArtisanCollection,
                                     onDeleteCollection = viewModel::deleteArtisanCollection,
+                                    onDeleteProgress = viewModel::deleteProgressEvent,
                                     onVerifyCollection = viewModel::verifyArtisanCollection,
                                     onVerifyProgress = viewModel::verifyProgressEvent,
                                     onGenerateLinkCode = { artisan -> viewModel.generateArtisanLinkCode(artisan) },
@@ -722,6 +757,7 @@ fun MainAppShell(currentUserId: String) {
                                     userProfile = userProfile,
                                     effectiveRole = effectiveRole,
                                     assignments = assignments,
+                                    progressEvents = progressEvents,
                                     dispatches = dispatches,
                                     usersById = usersById,
                                     isSubmitting = isSubmitting,
@@ -850,7 +886,23 @@ fun MainAppShell(currentUserId: String) {
             )
         }
 
-        if (isUnlocked && activeReminderPopup != null && !showBirthdayPopup) {
+        if (showWarasPopup) {
+            WarasCelebrationPopupDialog(
+                warasArtisans = popupWarasArtisans,
+                adminName = BirthdayWishEngine.resolveAdminDisplayName(
+                    userProfile = userProfile,
+                    usersById = usersById,
+                    artisan = popupWarasArtisans.firstOrNull()
+                ),
+                onContinueToApp = {
+                    viewModel.markWarasPopupSeen(popupWarasArtisans.map { it.id })
+                    warasPopupDismissed = true
+                },
+                onDismiss = { warasPopupDismissed = true }
+            )
+        }
+
+        if (isUnlocked && activeReminderPopup != null && !showBirthdayPopup && !showWarasPopup) {
             DispatchReminderPopupDialog(
                 prompt = activeReminderPopup!!,
                 onDismiss = viewModel::dismissReminderPopup

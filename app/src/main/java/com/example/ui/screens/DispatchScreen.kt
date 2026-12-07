@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Warning
@@ -48,6 +50,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,7 +72,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.DispatchEntryDraft
 import com.example.model.ArtisanAssignment
+import com.example.model.ArtisanProgressEvent
 import com.example.model.OrderDispatch
+import com.example.model.ProgressEventStatus
 import com.example.model.UserProfile
 import com.example.model.UserRole
 import com.example.model.Validators
@@ -102,6 +107,7 @@ fun DispatchScreen(
     userProfile: UserProfile?,
     effectiveRole: UserRole,
     assignments: List<ArtisanAssignment>,
+    progressEvents: List<ArtisanProgressEvent> = emptyList(),
     dispatches: List<OrderDispatch>,
     usersById: Map<String, UserProfile> = emptyMap(),
     isSubmitting: Boolean,
@@ -120,13 +126,21 @@ fun DispatchScreen(
     val canDelete = effectiveRole.canDeleteRecords()
     val today = remember { startOfDayMillis(System.currentTimeMillis()) }
 
-    // Pending assignments where (qtyAssigned - completedQty) > 0
-    val pendingAssignments = remember(assignments) {
-        assignments.filter { it.pendingBalanceQty > 0L }
+    val productionByAssignment = remember(assignments, progressEvents) {
+        assignments.associate { asg ->
+            asg.id to Validators.computeAssignmentProductionProgress(asg, progressEvents)
+        }
     }
-    // Only artisans who have pending assignments > 0
-    val eligibleArtisans = remember(pendingAssignments) {
-        pendingAssignments
+    val verifiedArtisanIds = remember(progressEvents) {
+        progressEvents
+            .filter { it.statusEnum == ProgressEventStatus.ACKNOWLEDGED && it.qtyCompletedDelta > 0L }
+            .map { it.artisanId }
+            .toSet()
+    }
+    // Artisans who have submitted toys and been verified by Admin (Acknowledged progress updates) and have pending balance > 0
+    val eligibleArtisans = remember(assignments, progressEvents, verifiedArtisanIds) {
+        assignments
+            .filter { it.artisanId in verifiedArtisanIds && it.pendingBalanceQty > 0L }
             .groupBy { it.artisanId }
             .map { (id, list) -> id to list.first().artisanName }
             .sortedBy { it.second }
@@ -204,22 +218,23 @@ fun DispatchScreen(
                         onToggle = { recordDispatchExpanded = !recordDispatchExpanded },
                         headerTestTag = "record_order_dispatch_capsule_header",
                         badgeText = if (eligibleArtisans.isNotEmpty()) "${eligibleArtisans.size} ready" else null,
+                        borderColor = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.testTag("record_order_dispatch_capsule")
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                                 // Group 1: Dispatch Details
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        modifier = Modifier.padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         FormSectionHeader(title = "Dispatch Details", compact = true)
 
@@ -351,7 +366,7 @@ fun DispatchScreen(
                                     if (eligibleArtisans.isEmpty()) {
                                         Surface(
                                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                                             shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
@@ -377,33 +392,52 @@ fun DispatchScreen(
                                         }
                                     } else {
                                         gridRows.forEachIndexed { index, row ->
-                                            val artisanPendingOrders = pendingAssignments.filter {
-                                                it.artisanId == row.selectedArtisanId && it.pendingBalanceQty > 0L
+                                            val artisanReceivedOrders = remember(assignments, progressEvents, row.selectedArtisanId) {
+                                                val withReceived = assignments.filter { asg ->
+                                                    asg.artisanId == row.selectedArtisanId &&
+                                                    asg.pendingBalanceQty > 0L &&
+                                                    progressEvents.any { evt ->
+                                                        evt.assignmentId == asg.id && evt.statusEnum == ProgressEventStatus.ACKNOWLEDGED && evt.qtyCompletedDelta > 0L
+                                                    }
+                                                }
+                                                if (withReceived.isNotEmpty()) withReceived else assignments.filter {
+                                                    it.artisanId == row.selectedArtisanId && it.pendingBalanceQty > 0L
+                                                }
                                             }
                                             var artExpanded by remember(row.key) { mutableStateOf(false) }
                                             var ordExpanded by remember(row.key) { mutableStateOf(false) }
 
+                                            val selectedProdForRow = row.selectedAssignment?.let { asg ->
+                                                productionByAssignment[asg.id]
+                                                    ?: Validators.computeAssignmentProductionProgress(asg, progressEvents)
+                                            }
                                             val remainingAssigned = row.selectedAssignment?.pendingBalanceQty ?: 0L
+                                            val receivedQty = selectedProdForRow?.verifiedProgressQty ?: 0L
+                                            val balanceBaseQty = if (receivedQty > 0L) {
+                                                receivedQty.coerceAtMost(remainingAssigned)
+                                            } else {
+                                                remainingAssigned
+                                            }
                                             val completedNow = row.completedNowText.toLongOrNull() ?: 0L
-                                            val balanceAfter = (remainingAssigned - completedNow).coerceAtLeast(0L)
+                                            val balanceAfter = (balanceBaseQty - completedNow).coerceAtLeast(0L)
                                             val qtyInvalid = row.selectedAssignment != null &&
-                                                (completedNow <= 0L || completedNow > remainingAssigned)
+                                                (completedNow <= 0L || completedNow > balanceBaseQty)
                                             val entryHasError = (showValidation && (row.selectedArtisanId == null || row.selectedAssignment == null || qtyInvalid)) ||
                                                 (row.completedNowText.isNotEmpty() && qtyInvalid)
 
                                             Surface(
-                                                shape = RoundedCornerShape(14.dp),
+                                                shape = RoundedCornerShape(12.dp),
                                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
                                                 border = BorderStroke(
-                                                    1.dp,
-                                                    if (entryHasError) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
-                                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                                                    1.2.dp,
+                                                    if (entryHasError) MaterialTheme.colorScheme.error.copy(alpha = 0.75f)
+                                                    else MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
                                                 ),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Column(
-                                                    modifier = Modifier.padding(12.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                    modifier = Modifier.padding(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
                                                     Row(
                                                         modifier = Modifier.fillMaxWidth(),
@@ -462,14 +496,26 @@ fun DispatchScreen(
                                                                 DropdownMenuItem(
                                                                     text = { Text(artName) },
                                                                     onClick = {
-                                                                        val firstOrd = pendingAssignments.firstOrNull {
-                                                                            it.artisanId == artId && it.pendingBalanceQty > 0L
+                                                                        val artisanOrdersWithReceived = assignments.filter { asg ->
+                                                                            asg.artisanId == artId &&
+                                                                            asg.pendingBalanceQty > 0L &&
+                                                                            progressEvents.any { evt ->
+                                                                                evt.assignmentId == asg.id && evt.statusEnum == ProgressEventStatus.ACKNOWLEDGED && evt.qtyCompletedDelta > 0L
+                                                                            }
                                                                         }
+                                                                        val firstOrd = artisanOrdersWithReceived.firstOrNull()
+                                                                            ?: assignments.firstOrNull { it.artisanId == artId && it.pendingBalanceQty > 0L }
+                                                                        val vQty = firstOrd?.let { asg ->
+                                                                            progressEvents
+                                                                                .filter { it.assignmentId == asg.id && it.statusEnum == ProgressEventStatus.ACKNOWLEDGED }
+                                                                                .sumOf { it.qtyCompletedDelta.coerceAtLeast(0L) }
+                                                                        } ?: 0L
+                                                                        val initialQty = if (vQty > 0L) vQty.coerceIn(1L, firstOrd?.pendingBalanceQty ?: 1L) else (firstOrd?.pendingBalanceQty ?: 0L)
                                                                         gridRows[index] = row.copy(
                                                                             selectedArtisanId = artId,
                                                                             selectedArtisanName = artName,
                                                                             selectedAssignment = firstOrd,
-                                                                            completedNowText = ""
+                                                                            completedNowText = if (initialQty > 0L) initialQty.toString() else ""
                                                                         )
                                                                         artExpanded = false
                                                                     }
@@ -479,14 +525,26 @@ fun DispatchScreen(
                                                     }
 
                                                     if (row.selectedArtisanId != null) {
+                                                        val selectedProd = row.selectedAssignment?.let { asg ->
+                                                            productionByAssignment[asg.id] ?: Validators.computeAssignmentProductionProgress(asg, progressEvents)
+                                                        }
+                                                        val selectedReceivedQty = selectedProd?.verifiedProgressQty ?: 0L
+                                                        val selectedPendingBal = selectedProd?.pendingPiecesQty ?: (row.selectedAssignment?.pendingBalanceQty ?: 0L)
+
+                                                        val displayOrderText = row.selectedAssignment?.let { asg ->
+                                                            if (selectedReceivedQty > 0L) {
+                                                                "${asg.toyName} (${asg.orderCode}) • Received: $selectedReceivedQty pcs • Pending: $selectedPendingBal pcs (of ${asg.qtyAssigned})"
+                                                            } else {
+                                                                "${asg.toyName} (${asg.orderCode}) • Pending: $selectedPendingBal pcs (of ${asg.qtyAssigned})"
+                                                            }
+                                                        } ?: ""
+
                                                         ExposedDropdownMenuBox(
                                                             expanded = ordExpanded,
                                                             onExpandedChange = { ordExpanded = it }
                                                         ) {
                                                             OutlinedTextField(
-                                                                value = row.selectedAssignment?.let {
-                                                                    "${it.orderCode} • ${it.toyName} (Pending: ${it.pendingBalanceQty})"
-                                                                } ?: "",
+                                                                value = displayOrderText,
                                                                 onValueChange = {},
                                                                 readOnly = true,
                                                                 label = { Text("Assigned Order *") },
@@ -503,15 +561,36 @@ fun DispatchScreen(
                                                                 expanded = ordExpanded,
                                                                 onDismissRequest = { ordExpanded = false }
                                                             ) {
-                                                                artisanPendingOrders.forEach { asg ->
+                                                                artisanReceivedOrders.forEach { asg ->
+                                                                    val prodProgress = productionByAssignment[asg.id]
+                                                                        ?: Validators.computeAssignmentProductionProgress(asg, progressEvents)
+                                                                    val vQty = prodProgress.verifiedProgressQty
+                                                                    val pendingBal = prodProgress.pendingPiecesQty
                                                                     DropdownMenuItem(
                                                                         text = {
-                                                                            Text("${asg.orderCode} • ${asg.toyName} • Pending: ${asg.pendingBalanceQty}")
+                                                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                                                Text(
+                                                                                    text = "${asg.toyName} • ${asg.orderCode}",
+                                                                                    style = MaterialTheme.typography.bodyMedium,
+                                                                                    fontWeight = FontWeight.SemiBold
+                                                                                )
+                                                                                Text(
+                                                                                    text = if (vQty > 0L) {
+                                                                                        "Assigned: ${asg.qtyAssigned} pcs • Received: $vQty pcs • Pending Balance: $pendingBal pcs"
+                                                                                    } else {
+                                                                                        "Assigned: ${asg.qtyAssigned} pcs • Pending Balance: $pendingBal pcs"
+                                                                                    },
+                                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                                    color = if (vQty > 0L) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                                    fontFamily = JetBrainsMonoFontFamily
+                                                                                )
+                                                                            }
                                                                         },
                                                                         onClick = {
+                                                                            val fillQty = if (vQty > 0L) vQty.coerceIn(1L, asg.pendingBalanceQty) else asg.pendingBalanceQty
                                                                             gridRows[index] = row.copy(
                                                                                 selectedAssignment = asg,
-                                                                                completedNowText = ""
+                                                                                completedNowText = if (fillQty > 0L) fillQty.toString() else ""
                                                                             )
                                                                             ordExpanded = false
                                                                         }
@@ -530,13 +609,17 @@ fun DispatchScreen(
                                                             OutlinedTextField(
                                                                 value = row.completedNowText,
                                                                 onValueChange = { input ->
-                                                                    gridRows[index] = row.copy(completedNowText = input.filter(Char::isDigit))
+                                                                    val digits = input.filter(Char::isDigit)
+                                                                    val parsed = digits.toLongOrNull()
+                                                                    if (digits.isEmpty() || parsed == null || balanceBaseQty <= 0L || parsed <= balanceBaseQty) {
+                                                                        gridRows[index] = row.copy(completedNowText = digits)
+                                                                    }
                                                                 },
                                                                 label = { Text("Completed Qty *") },
-                                                                placeholder = { Text("e.g. $remainingAssigned") },
+                                                                placeholder = { Text("e.g. $balanceBaseQty") },
                                                                 isError = (showValidation || row.completedNowText.isNotEmpty()) && qtyInvalid,
                                                                 supportingText = if ((showValidation || row.completedNowText.isNotEmpty()) && qtyInvalid) {
-                                                                    { Text("1 to $remainingAssigned") }
+                                                                    { Text("1 to $balanceBaseQty") }
                                                                 } else null,
                                                                 keyboardOptions = KeyboardOptions(
                                                                     keyboardType = KeyboardType.Number,
@@ -566,14 +649,14 @@ fun DispatchScreen(
 
                                 // Group 3: Bundle, Shipping & Attachments
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        modifier = Modifier.padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         FormSectionHeader(title = "Bundle & Shipping", compact = true)
 
@@ -622,7 +705,7 @@ fun DispatchScreen(
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
                                             color = MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Row(
@@ -663,14 +746,28 @@ fun DispatchScreen(
                                 val totalDispatchQty = gridRows.sumOf { it.completedNowText.toLongOrNull() ?: 0L }
                                 val rowsValid = gridRows.all { row ->
                                     val asg = row.selectedAssignment ?: return@all false
+                                    val prod = productionByAssignment[asg.id]
+                                        ?: Validators.computeAssignmentProductionProgress(asg, progressEvents)
+                                    val rec = prod.verifiedProgressQty
+                                    val maxQty = if (rec > 0L) rec.coerceAtMost(asg.pendingBalanceQty) else asg.pendingBalanceQty
                                     val q = row.completedNowText.toLongOrNull() ?: 0L
-                                    q in 1L..asg.pendingBalanceQty
+                                    q in 1L..maxQty
+                                } && gridRows.groupBy { it.selectedAssignment?.id }.all { (id, rowsForAsg) ->
+                                    if (id == null) true
+                                    else {
+                                        val asg = rowsForAsg.first().selectedAssignment!!
+                                        val prod = productionByAssignment[asg.id]
+                                            ?: Validators.computeAssignmentProductionProgress(asg, progressEvents)
+                                        val rec = prod.verifiedProgressQty
+                                        val maxQty = if (rec > 0L) rec.coerceAtMost(asg.pendingBalanceQty) else asg.pendingBalanceQty
+                                        rowsForAsg.sumOf { it.completedNowText.toLongOrNull() ?: 0L } <= maxQty
+                                    }
                                 }
 
                                 if (eligibleArtisans.isNotEmpty() && totalDispatchQty > 0L) {
                                     Surface(
                                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -758,6 +855,7 @@ fun DispatchScreen(
                     onToggle = { dispatchListExpanded = !dispatchListExpanded },
                     headerTestTag = "dispatch_list_capsule_header",
                     badgeText = "${dispatches.size}",
+                    borderColor = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.testTag("dispatch_list_capsule")
                 ) {
                     if (dispatches.isEmpty()) {
@@ -766,8 +864,11 @@ fun DispatchScreen(
                             subtitle = "Recorded dispatch bundles will appear here with city, weight, receipt, and balance updates."
                         )
                     } else {
+                        var showAllDispatches by rememberSaveable { mutableStateOf(false) }
+                        val sortedDispatches = remember(dispatches) { dispatches.sortedByDescending { it.dispatchDateMillis } }
+                        val displayDispatches = if (showAllDispatches) sortedDispatches else sortedDispatches.take(3)
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            dispatches.forEach { dispatch ->
+                            displayDispatches.forEach { dispatch ->
                                 val recordedBy = formatRecordedByLabel(
                                     dispatch.recordedByName, dispatch.recordedByRole, dispatch.recordedByUid, dispatch.userId, usersById
                                 )
@@ -777,6 +878,23 @@ fun DispatchScreen(
                                     canDelete = canDelete,
                                     onDelete = { deletingDispatch = dispatch }
                                 )
+                            }
+                            if (sortedDispatches.size > 3) {
+                                TextButton(
+                                    onClick = { showAllDispatches = !showAllDispatches },
+                                    modifier = Modifier
+                                        .align(Alignment.CenterHorizontally)
+                                        .defaultMinSize(minHeight = 44.dp)
+                                        .testTag("dispatch_list_show_more_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showAllDispatches) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (showAllDispatches) "Show Less" else "Show More (${sortedDispatches.size - 3} more)")
+                                }
                             }
                         }
                     }

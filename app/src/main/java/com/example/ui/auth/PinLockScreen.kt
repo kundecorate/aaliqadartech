@@ -756,7 +756,7 @@ private fun PinIdentityCard(
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,
-                shadowElevation = 3.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier.size(if (compact) 38.dp else 44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -786,7 +786,7 @@ private fun PinIdentityCard(
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.primary,
-                    shadowElevation = 2.dp,
+                    shadowElevation = 0.dp,
                     modifier = Modifier.testTag("pin_highlighted_role_badge")
                 ) {
                     Row(

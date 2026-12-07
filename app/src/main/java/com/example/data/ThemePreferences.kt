@@ -29,6 +29,9 @@ class ThemePreferences(private val context: Context) {
     private fun birthdayPopupSeenKey(scopeKey: String) =
         stringPreferencesKey("birthday_popup_seen_${scopeKey.ifBlank { "default" }}")
 
+    private fun warasPopupSeenKey(scopeKey: String) =
+        stringPreferencesKey("waras_popup_seen_${scopeKey.ifBlank { "default" }}")
+
     val themeMode: Flow<ThemeMode> = context.applicationContext.dataStore.data.map { prefs ->
         val raw = prefs[themeKey]
         ThemeMode.entries.firstOrNull { it.name == raw } ?: ThemeMode.SYSTEM
@@ -122,6 +125,30 @@ class ThemePreferences(private val context: Context) {
         val cleanIds = artisanIds.map { it.trim() }.filter { it.isNotBlank() }
         if (cleanIds.isEmpty() || dateKey.isBlank()) return
         val key = birthdayPopupSeenKey(scopeKey)
+        context.applicationContext.dataStore.edit { prefs ->
+            val (existingDate, existingIds) = parseSeenBirthdayRecord(prefs[key])
+            val merged = if (existingDate == dateKey) {
+                (existingIds + cleanIds).toSortedSet()
+            } else {
+                cleanIds.toSortedSet()
+            }
+            prefs[key] = "$dateKey:${merged.joinToString(",")}"
+        }
+    }
+
+    fun observeSeenWarasRecord(scopeKey: String): Flow<Pair<String, Set<String>>> =
+        context.applicationContext.dataStore.data.map { prefs ->
+            parseSeenBirthdayRecord(prefs[warasPopupSeenKey(scopeKey)])
+        }
+
+    suspend fun markWarasCelebrantsSeen(
+        scopeKey: String,
+        dateKey: String,
+        artisanIds: Collection<String>
+    ) {
+        val cleanIds = artisanIds.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanIds.isEmpty() || dateKey.isBlank()) return
+        val key = warasPopupSeenKey(scopeKey)
         context.applicationContext.dataStore.edit { prefs ->
             val (existingDate, existingIds) = parseSeenBirthdayRecord(prefs[key])
             val merged = if (existingDate == dateKey) {

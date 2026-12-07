@@ -202,13 +202,17 @@ class MainViewModel(
         if (pending.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             pending.forEach { toy ->
+                val key = "${toy.userId}:${toy.id}"
                 val encoded = PhotoSyncCodec.encodeIfLocalReadable(ctx, toy.photoUri)
                 if (encoded != null) {
-                    repository.syncToyPhoto(
+                    val result = repository.syncToyPhoto(
                         toyId = toy.id,
                         ownerUid = toy.userId,
                         encodedPhotoDataUri = encoded
                     )
+                    if (result.isFailure) {
+                        attemptedToyPhotoSyncKeys.remove(key)
+                    }
                 }
             }
         }
@@ -366,8 +370,35 @@ class MainViewModel(
     val materialsState: StateFlow<UiState<List<MaterialItem>>> =
         observeMotherScopedList("materials", repository::observeAllMaterials, repository::observeMaterials)
 
+    private fun mergeToysPreferringSyncedPhotos(primary: List<Toy>, secondary: List<Toy>): List<Toy> {
+        val merged = linkedMapOf<String, Toy>()
+        (primary + secondary).forEach { candidate ->
+            val key = "${candidate.userId}:${candidate.id}"
+            val existing = merged[key]
+            if (existing == null) {
+                merged[key] = candidate
+            } else {
+                val existingSynced = PhotoSyncCodec.isSyncedDataUri(existing.photoUri)
+                val candidateSynced = PhotoSyncCodec.isSyncedDataUri(candidate.photoUri)
+                val existingHasPhoto = !existing.photoUri.isNullOrBlank()
+                val candidateHasPhoto = !candidate.photoUri.isNullOrBlank()
+                if ((!existingSynced && candidateSynced) || (!existingHasPhoto && candidateHasPhoto)) {
+                    merged[key] = candidate
+                }
+            }
+        }
+        return merged.values.sortedBy { it.toyName.lowercase() }
+    }
+
     val toysState: StateFlow<UiState<List<Toy>>> =
-        observeMotherScopedList("toys", repository::observeAllToys) { repository.observeAllToys() }
+        observeMotherScopedList("toys", repository::observeAllToys) { workspaceUid ->
+            combine(
+                repository.observeToys(workspaceUid).catch { emit(emptyList()) },
+                repository.observeAllToys().catch { emit(emptyList()) }
+            ) { workspaceToys, allToys ->
+                mergeToysPreferringSyncedPhotos(workspaceToys, allToys)
+            }
+        }
 
     val artisansState: StateFlow<UiState<List<Artisan>>> =
         observeMotherScopedList("artisans", repository::observeAllArtisans, repository::observeArtisans)
@@ -411,20 +442,18 @@ class MainViewModel(
     val childToys: StateFlow<List<Toy>> = activeChildSession
         .flatMapLatest { session ->
             if (session == null) flowOf(emptyList())
-            else childSyncRepository.observeAllChildToys()
-                .retryOnTransientFirestoreError()
-                .catch {
-                    emitAllFallbackChildToys(session.motherUid)
-                }
+            else combine(
+                childSyncRepository.observeChildToys(session.motherUid)
+                    .retryOnTransientFirestoreError()
+                    .catch { emit(emptyList()) },
+                childSyncRepository.observeAllChildToys()
+                    .retryOnTransientFirestoreError()
+                    .catch { emit(emptyList()) }
+            ) { directToys, allToys ->
+                mergeToysPreferringSyncedPhotos(directToys, allToys)
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
-
-    private suspend fun kotlinx.coroutines.flow.FlowCollector<List<Toy>>.emitAllFallbackChildToys(motherUid: String) {
-        childSyncRepository.observeChildToys(motherUid)
-            .retryOnTransientFirestoreError()
-            .catch { emit(emptyList()) }
-            .collect { emit(it) }
-    }
 
     val childTeamBirthdayDirectory: StateFlow<List<Artisan>> = activeChildSession
         .flatMapLatest { session ->
@@ -525,6 +554,12 @@ class MainViewModel(
     val seenBirthdayPopupRecord: StateFlow<Pair<String, Set<String>>?> = birthdayPopupScopeKey
         .flatMapLatest { scopeKey ->
             themePreferences.observeSeenBirthdayRecord(scopeKey)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
+    val seenWarasPopupRecord: StateFlow<Pair<String, Set<String>>?> = birthdayPopupScopeKey
+        .flatMapLatest { scopeKey ->
+            themePreferences.observeSeenWarasRecord(scopeKey)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
 
@@ -706,8 +741,8 @@ class MainViewModel(
                 if (!role.canManageMasterData()) return@collect
                 val artisans = (uiState as? UiState.Success)?.data ?: return@collect
                 val digest = artisans
-                    .filter { it.id.isNotBlank() && it.dobMillis != null }
-                    .joinToString("|") { "${it.id}:${it.dobMillis}:${it.artisanName}:${it.active}" }
+                    .filter { it.id.isNotBlank() && (it.dobMillis != null || it.warasMillis != null) }
+                    .joinToString("|") { "${it.id}:${it.dobMillis}:${it.warasMillis}:${it.artisanName}:${it.active}" }
                 if (digest.isNotEmpty() && digest != lastBirthdayDigest) {
                     val result = repository.syncArtisanBirthdays(artisans)
                     if (result.isSuccess) {
@@ -1136,6 +1171,25 @@ class MainViewModel(
         val dateKey = DispatchCalendarEngine.formatLocalDateKey()
         viewModelScope.launch {
             themePreferences.markBirthdayCelebrantsSeen(
+                scopeKey = scopeKey,
+                dateKey = dateKey,
+                artisanIds = cleanIds
+            )
+        }
+    }
+
+    fun markWarasPopupSeen(celebrantIds: List<String>) {
+        val cleanIds = celebrantIds.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanIds.isEmpty()) return
+        val childId = _previewChildArtisan.value?.id ?: activeChildSession.value?.artisanId
+        val scopeKey = if (!childId.isNullOrBlank()) {
+            "child_$childId"
+        } else {
+            "user_${currentUserId.ifBlank { "default" }}"
+        }
+        val dateKey = DispatchCalendarEngine.formatLocalDateKey()
+        viewModelScope.launch {
+            themePreferences.markWarasCelebrantsSeen(
                 scopeKey = scopeKey,
                 dateKey = dateKey,
                 artisanIds = cleanIds
@@ -1870,6 +1924,27 @@ class MainViewModel(
             _feedbackMessage.value = res.fold(
                 onSuccess = { "Progress marked ${status.label}" },
                 onFailure = { it.localizedMessage ?: "Failed to update progress status" }
+            )
+        }
+    }
+
+    fun deleteProgressEvent(eventId: String) {
+        if (!effectiveRole.value.canDeleteRecords()) {
+            _feedbackMessage.value = "Only an Admin can delete progress updates"
+            return
+        }
+        val event = (progressEventsState.value as? UiState.Success)?.data?.firstOrNull { it.id == eventId }
+        val targetMotherUid = event?.userId?.ifBlank { null } ?: workspaceOwnerUid.value.ifBlank { currentUserId }
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = childSyncRepository.deleteProgressEvent(
+                motherUid = targetMotherUid,
+                eventId = eventId
+            )
+            _isSubmitting.value = false
+            _feedbackMessage.value = res.fold(
+                onSuccess = { "Progress update removed" },
+                onFailure = { it.localizedMessage ?: "Failed to remove progress update" }
             )
         }
     }

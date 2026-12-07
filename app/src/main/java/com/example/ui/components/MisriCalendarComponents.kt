@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Place
@@ -64,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -82,6 +85,11 @@ import com.example.ui.theme.CoralWarm
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 @Composable
 private fun miqaatCategoryColor(category: MiqaatCategory): Color = when (category) {
@@ -232,7 +240,7 @@ fun MisriDatePickerField(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.2.dp, borderColor),
-            shadowElevation = 2.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
@@ -788,6 +796,260 @@ fun MisriDatePickerDialog(
     )
 }
 
+@Composable
+fun DawoodiBohraDateDisplayChip(
+    modifier: Modifier = Modifier,
+    initialMillis: Long = BirthdayWishEngine.todayUtcMidnightMillis(),
+    chipTestTag: String = "dashboard_dawoodi_bohra_date_chip",
+    dateTextTestTag: String = "dashboard_misri_date_text"
+) {
+    val todayMillis = remember(initialMillis) { initialMillis }
+    val todayMisri = remember(todayMillis) { MisriCalendarEngine.toMisriDate(todayMillis) }
+    val todayMiqaats = remember(todayMisri) { MisriCalendarEngine.getMiqaatsForDate(todayMisri) }
+    var showCalendarDialog by remember { mutableStateOf(false) }
+
+    val hijriMonthName = remember(todayMisri.monthNumber) {
+        when (todayMisri.monthNumber) {
+            1 -> "Moharram"
+            2 -> "Safar"
+            3 -> "Rabi al-Awwal"
+            4 -> "Rabi al-Aakhar"
+            5 -> "Jamadil-Awwal"
+            6 -> "Jamadil-Ukhra"
+            7 -> "Rajab"
+            8 -> "Shaban"
+            9 -> "Ramadan"
+            10 -> "Shawwal"
+            11 -> "Zilqad"
+            12 -> "Zilhaj"
+            else -> todayMisri.monthName
+        }
+    }
+
+    val (gregorianLine1, gregorianLine2) = remember(todayMillis) {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = todayMillis }
+        val dayOfWeek = SimpleDateFormat("EEEE", Locale.ENGLISH).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(todayMillis))
+        val dayOfMonth = cal.get(Calendar.DAY_OF_MONTH)
+        val monthName = SimpleDateFormat("MMMM", Locale.ENGLISH).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(todayMillis))
+        val year = cal.get(Calendar.YEAR)
+        val suffix = when {
+            dayOfMonth in 11..13 -> "th"
+            dayOfMonth % 10 == 1 -> "st"
+            dayOfMonth % 10 == 2 -> "nd"
+            dayOfMonth % 10 == 3 -> "rd"
+            else -> "th"
+        }
+        Pair("$dayOfWeek, $dayOfMonth$suffix", "$monthName $year")
+    }
+
+    val outerChipShape = RoundedCornerShape(16.dp)
+    val iconBadgeShape = RoundedCornerShape(10.dp)
+    val badgeBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+    val hijriPurple = Color(0xFF6B21A8)
+    val dateBlue = Color(0xFF0284C7)
+
+    Surface(
+        shape = outerChipShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.2.dp, CoralWarm.copy(alpha = 0.45f)),
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 6.dp,
+                shape = outerChipShape,
+                clip = false,
+                ambientColor = CoralWarm.copy(alpha = 0.24f),
+                spotColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.18f)
+            )
+            .testTag(chipTestTag)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CoralWarm.copy(alpha = 0.10f))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Left: HIJRI DATE directly in Fatimi Chip (clickable to open Fatimi Miqaat Calendar)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showCalendarDialog = true }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(iconBadgeShape)
+                            .background(badgeBg)
+                            .border(1.dp, hijriPurple.copy(alpha = 0.22f), iconBadgeShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DarkMode,
+                            contentDescription = "Hijri Date",
+                            tint = hijriPurple,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = "HIJRI DATE",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.5.sp,
+                                letterSpacing = 1.0.sp
+                            ),
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "${todayMisri.day} $hijriMonthName",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 13.sp,
+                                lineHeight = 15.sp
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = hijriPurple,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag(dateTextTestTag)
+                        )
+                        Text(
+                            text = "${todayMisri.year}H",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 13.sp,
+                                lineHeight = 15.sp
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = hijriPurple,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // Right: DATE directly in Fatimi Chip (non-clickable Gregorian display)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(iconBadgeShape)
+                            .background(badgeBg)
+                            .border(1.dp, dateBlue.copy(alpha = 0.22f), iconBadgeShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = "Gregorian Date",
+                            tint = dateBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = "DATE",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.5.sp,
+                                letterSpacing = 1.0.sp
+                            ),
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = gregorianLine1,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 13.sp,
+                                lineHeight = 15.sp
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = dateBlue,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = gregorianLine2,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 13.sp,
+                                lineHeight = 15.sp
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = dateBlue,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = CoralWarm.copy(alpha = 0.20f))
+
+            // Miqaat display (non-clickable)
+            if (todayMiqaats.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    todayMiqaats.forEach { m ->
+                        val catColor = miqaatCategoryColor(m.category)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(catColor)
+                            )
+                            Text(
+                                text = m.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = "No scheduled Miqaat on this day",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    if (showCalendarDialog) {
+        DawoodiBohraMiqaatCalendarDialog(
+            initialMillis = todayMillis,
+            onDismissRequest = { showCalendarDialog = false }
+        )
+    }
+}
+
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DawoodiBohraMiqaatCalendarDialog(
@@ -847,7 +1109,7 @@ fun DawoodiBohraMiqaatCalendarDialog(
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.3.dp, CoralWarm.copy(alpha = 0.45f)),
-            shadowElevation = 10.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 20.dp)
@@ -973,7 +1235,7 @@ fun DawoodiBohraMiqaatCalendarDialog(
                         shape = RoundedCornerShape(16.dp),
                         color = CoralWarm.copy(alpha = 0.10f),
                         border = BorderStroke(1.2.dp, CoralWarm.copy(alpha = 0.45f)),
-                        shadowElevation = 2.dp,
+                        shadowElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -1227,7 +1489,7 @@ fun DawoodiBohraMiqaatCalendarDialog(
                                                 hasMiqaat -> BorderStroke(1.dp, dotColor.copy(alpha = 0.45f))
                                                 else -> BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                                             },
-                                            shadowElevation = if (isSelected) 3.dp else 0.dp,
+                                            shadowElevation = 0.dp,
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(36.dp)
@@ -1326,7 +1588,7 @@ fun DawoodiBohraMiqaatCalendarDialog(
                                     width = if (isDaySelected) 1.6.dp else 1.dp,
                                     color = if (isDaySelected) catColor.copy(alpha = 0.8f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                                 ),
-                                shadowElevation = if (isDaySelected) 3.dp else 1.dp,
+                                shadowElevation = 0.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { selectedDay = miqaat.islamicDay.coerceAtMost(daysInCurrentMonth) }

@@ -594,6 +594,13 @@ class ChildSyncRepository(
         return try {
             val childUid = requireUserId()
             require(qtyCompletedDelta > 0L) { "Completed quantity must be at least 1" }
+            val existingPending = progressCol(motherUid)
+                .whereEqualTo("assignmentId", assignment.id)
+                .whereEqualTo("status", ProgressEventStatus.PENDING_REVIEW.name)
+                .limit(1)
+                .get()
+                .await()
+            require(existingPending.isEmpty) { "Progress update for this order is already under Admin verification." }
             val ref = progressCol(motherUid).document()
             ref.set(
                 mapOf(
@@ -655,6 +662,27 @@ class ChildSyncRepository(
             throw e
         } catch (e: Exception) {
             logSyncError(e, "UPDATE_PROGRESS_STATUS", path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteProgressEvent(
+        motherUid: String,
+        eventId: String
+    ): Result<Unit> {
+        val fallbackUid = motherUid.ifBlank { auth.currentUser?.uid ?: "unauth" }
+        val path = "users/$fallbackUid/artisan_progress_events/$eventId"
+        return try {
+            val adminUid = requireUserId()
+            require(eventId.isNotBlank()) { "Progress event ID is required." }
+            val resolvedMotherUid = motherUid.ifBlank { adminUid }
+            val evtRef = progressCol(resolvedMotherUid).document(eventId)
+            evtRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logSyncError(e, "DELETE_PROGRESS_EVENT", path)
             Result.failure(e)
         }
     }

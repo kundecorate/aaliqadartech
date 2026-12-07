@@ -460,7 +460,7 @@ fun HtOfficePaymentsScreen(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f),
                                 border = BorderStroke(1.4.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
-                                shadowElevation = 3.dp,
+                                shadowElevation = 0.dp,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -639,7 +639,7 @@ fun HtOfficePaymentsScreen(
                                             shape = RoundedCornerShape(12.dp),
                                             border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.78f)),
                                             color = MaterialTheme.colorScheme.surface,
-                                            shadowElevation = 2.dp
+                                            shadowElevation = 0.dp
                                         ) {
                                             Column(
                                                 modifier = Modifier

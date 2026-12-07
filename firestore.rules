@@ -231,6 +231,7 @@ service cloud.firestore {
         data.artisanId is string && data.artisanId.size() >= 1 && data.artisanId.size() <= 128 &&
         data.artisanName is string && data.artisanName.size() >= 1 && data.artisanName.size() <= 100 &&
         (!('dobMillis' in data) || data.dobMillis == null || (data.dobMillis is int && data.dobMillis >= -2208988800000 && data.dobMillis <= request.time.toMillis() + 86400000)) &&
+        (!('warasMillis' in data) || data.warasMillis == null || (data.warasMillis is int && data.warasMillis >= -2208988800000 && data.warasMillis <= 4102444800000)) &&
         (!('active' in data) || data.active is bool) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -775,7 +776,7 @@ service cloud.firestore {
           incoming().userId == userId &&
           incoming().artisanId == artisanId &&
           incoming().keys().hasAll(['userId', 'artisanId', 'artisanName', 'active', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'artisanId', 'artisanName', 'dobMillis', 'active', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'artisanId', 'artisanName', 'dobMillis', 'warasMillis', 'active', 'updatedAt']) &&
           isValidArtisanBirthdayEntry(incoming());
         allow delete: if isValidId(userId) && isValidId(artisanId) &&
           (isOwner(userId) || isAdmin() || (!isDispatcherRole() && isTeamWorkspaceAccess(userId)));

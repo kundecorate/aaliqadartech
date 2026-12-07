@@ -318,4 +318,92 @@ class BirthdayWishEngineTest {
             wish.fullText
         )
     }
+
+    @Test
+    fun `isWarasToday matches Misri Waras Date across years and leap Zilhijja 30 fallback`() {
+        val tz = TimeZone.getTimeZone("UTC")
+        // 1448 AH is not leap (1448 % 30 = 8 -> wait: 8 IS in MISRI_LEAP_YEARS)
+        // Check 1445 AH (1445 % 30 = 5 -> leap) vs 1446 AH (1446 % 30 = 6 -> non-leap)
+        val warasDateNormal = com.example.model.MisriCalendarEngine.misriDateToMillis(15, 3, 1440)
+        val todaySameMisri = com.example.model.MisriCalendarEngine.misriDateToMillis(15, 3, 1448)
+        val todayDiffMisri = com.example.model.MisriCalendarEngine.misriDateToMillis(16, 3, 1448)
+
+        assertTrue(BirthdayWishEngine.isWarasToday(warasDateNormal, todaySameMisri, tz))
+        assertFalse(BirthdayWishEngine.isWarasToday(warasDateNormal, todayDiffMisri, tz))
+        assertFalse(BirthdayWishEngine.isWarasToday(null, todaySameMisri, tz))
+
+        // Leap Zilhijja 30 in 1445 AH -> matches Zilhijja 29 in non-leap 1446 AH
+        val warasZilhijja30 = com.example.model.MisriCalendarEngine.misriDateToMillis(30, 12, 1445)
+        val todayNonLeap29 = com.example.model.MisriCalendarEngine.misriDateToMillis(29, 12, 1446)
+        assertTrue(BirthdayWishEngine.isWarasToday(warasZilhijja30, todayNonLeap29, tz))
+    }
+
+    @Test
+    fun `warasArtisansToday and resolveStartupWarasCelebrants use Waras Date and exclude self`() {
+        val tz = TimeZone.getTimeZone("UTC")
+        val today = com.example.model.MisriCalendarEngine.misriDateToMillis(10, 5, 1448)
+        val matchingWaras = com.example.model.MisriCalendarEngine.misriDateToMillis(10, 5, 1435)
+        val otherWaras = com.example.model.MisriCalendarEngine.misriDateToMillis(11, 5, 1435)
+
+        val batul = Artisan(
+            id = "a_batul",
+            artisanName = "Batul",
+            artisanEmail = "batul@example.com",
+            active = true,
+            dobMillis = utcDateMillis(1990, Calendar.JANUARY, 1),
+            warasMillis = matchingWaras
+        )
+        val sakina = Artisan(
+            id = "a_sakina",
+            artisanName = "Sakina",
+            artisanEmail = "sakina@example.com",
+            active = true,
+            dobMillis = utcDateMillis(1992, Calendar.FEBRUARY, 2),
+            warasMillis = matchingWaras
+        )
+        val zoya = Artisan(
+            id = "a_zoya",
+            artisanName = "Zoya",
+            active = true,
+            dobMillis = utcDateMillis(1995, Calendar.MARCH, 3),
+            warasMillis = otherWaras
+        )
+
+        val all = listOf(zoya, sakina, batul)
+        assertEquals(listOf("a_batul", "a_sakina"), BirthdayWishEngine.warasArtisansToday(all, today, tz).map { it.id })
+        assertEquals(
+            listOf("a_sakina"),
+            BirthdayWishEngine.otherWarasArtisansToday(all, excludeArtisanId = "a_batul", todayMillis = today, todayTimeZone = tz).map { it.id }
+        )
+        assertEquals(
+            listOf("a_batul"),
+            BirthdayWishEngine.resolveStartupWarasCelebrants(isChildMode = true, childArtisan = batul, teamArtisans = all, todayMillis = today, todayTimeZone = tz).map { it.id }
+        )
+        assertTrue(
+            BirthdayWishEngine.resolveStartupWarasCelebrants(isChildMode = true, childArtisan = zoya, teamArtisans = all, todayMillis = today, todayTimeZone = tz).isEmpty()
+        )
+    }
+
+    @Test
+    fun `buildWarasWish and buildWarasSlogans use Waras Mubarak instead of Birthday while preserving Happy Threads`() {
+        val wish = BirthdayWishEngine.buildWarasWish(" Amina ")
+        assertEquals("Waras Mubarak! ", wish.prefix)
+        assertTrue(wish.fullText.startsWith("Waras Mubarak! Amina "))
+        assertFalse(wish.fullText.contains("Birthday"))
+        assertTrue(wish.fullText.contains("HAPPY THREADS"))
+
+        val slogans = BirthdayWishEngine.buildWarasSlogans("Amina", "Mustafa Admin")
+        assertEquals(4, slogans.size)
+        slogans.forEach { slogan ->
+            assertTrue("Missing Waras Mubarak in ${slogan.id}", slogan.message.contains("Waras Mubarak"))
+            assertFalse("Should not contain Birthday in ${slogan.id}", slogan.message.contains("Birthday"))
+            assertFalse("Should not contain Happy Birthday in ${slogan.id}", slogan.message.contains("Happy Birthday"))
+            assertTrue("Should preserve Happy Threads signature in ${slogan.id}", slogan.message.contains("all the Artisan Members of the \"Happy Threads\""))
+        }
+
+        val combined = BirthdayWishEngine.buildCombinedWarasMessage(listOf("Amina", "Batul"), "Mustafa Admin")
+        assertTrue(combined.startsWith("Waras Mubarak, Amina & Batul!"))
+        assertFalse(combined.contains("Birthday"))
+        assertTrue(combined.contains("all the Artisan Members of the \"Happy Threads\""))
+    }
 }

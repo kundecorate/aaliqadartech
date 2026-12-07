@@ -160,6 +160,33 @@ object Validators {
         )
     }
 
+    data class AssignmentProductionProgress(
+        val completedQty: Long,
+        val verifiedProgressQty: Long,
+        val dispatchedQty: Long,
+        val pendingPiecesQty: Long
+    )
+
+    fun computeAssignmentProductionProgress(
+        assignment: ArtisanAssignment,
+        progressEvents: List<ArtisanProgressEvent>
+    ): AssignmentProductionProgress {
+        val assigned = assignment.qtyAssigned.coerceAtLeast(0L)
+        val dispatched = assignment.completedQty.coerceIn(0L, assigned)
+        val verifiedReady = progressEvents
+            .asSequence()
+            .filter { it.assignmentId == assignment.id && it.statusEnum == ProgressEventStatus.ACKNOWLEDGED }
+            .sumOf { it.qtyCompletedDelta.coerceAtLeast(0L) }
+        val effectiveCompleted = maxOf(dispatched, verifiedReady).coerceIn(0L, assigned)
+        val pendingPieces = (assigned - effectiveCompleted).coerceAtLeast(0L)
+        return AssignmentProductionProgress(
+            completedQty = effectiveCompleted,
+            verifiedProgressQty = verifiedReady,
+            dispatchedQty = dispatched,
+            pendingPiecesQty = pendingPieces
+        )
+    }
+
     fun generateArtisanLinkCode(): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val random = java.security.SecureRandom()

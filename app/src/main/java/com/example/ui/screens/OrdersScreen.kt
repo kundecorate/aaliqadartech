@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,8 +27,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.AssignmentInd
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
@@ -35,6 +38,8 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PostAdd
 import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,14 +74,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.AssignmentPlacementDraft
 import com.example.model.Artisan
 import com.example.model.ArtisanAssignment
@@ -101,6 +112,7 @@ import com.example.ui.components.FormSectionHeader
 import com.example.ui.components.RoleRestrictedBanner
 import com.example.ui.components.bringIntoViewOnIme
 import com.example.ui.components.formatRecordedByLabel
+import com.example.ui.components.rememberSyncedPhotoModel
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
@@ -254,8 +266,9 @@ private fun NewOrderTabContent(
                     icon = Icons.Default.PostAdd,
                     expanded = newOrderExpanded,
                     onToggle = { newOrderExpanded = !newOrderExpanded },
-                    headerTestTag = "new_order_capsule_header",
                     badgeText = if (toys.isNotEmpty()) "${toys.size} toys" else null,
+                    borderColor = MaterialTheme.colorScheme.primary,
+                    headerTestTag = "new_order_capsule_header",
                     modifier = Modifier.testTag("new_order_capsule")
                 ) {
                     Column(
@@ -266,7 +279,7 @@ private fun NewOrderTabContent(
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -418,9 +431,9 @@ private fun NewOrderTabContent(
                                     color = if (dateErr != null) MaterialTheme.colorScheme.errorContainer
                                     else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                                     border = BorderStroke(
-                                        1.dp,
-                                        if (dateErr != null) MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                        1.2.dp,
+                                        if (dateErr != null) MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                                     ),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
@@ -491,8 +504,18 @@ private fun NewOrderTabContent(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Orders Ledger (${orders.size})", style = MaterialTheme.typography.titleMedium)
+            var ordersLedgerExpanded by rememberSaveable { mutableStateOf(false) }
+            CollapsibleSectionCapsule(
+                title = "Orders Ledger (${orders.size})",
+                subtitle = if (orders.isEmpty()) "No orders created yet" else "${orders.size} orders recorded",
+                icon = Icons.Default.AddShoppingCart,
+                expanded = ordersLedgerExpanded,
+                onToggle = { ordersLedgerExpanded = !ordersLedgerExpanded },
+                badgeText = "${orders.size}",
+                borderColor = MaterialTheme.colorScheme.primary,
+                headerTestTag = "orders_ledger_capsule_header",
+                modifier = Modifier.testTag("orders_ledger_capsule")
+            ) {
                 if (!canEditOrders || !canDeleteOrders || !canOverrideDispatched) {
                     val ruleBannerText = if (!canEditOrders || !canDeleteOrders) {
                         "Role Rule: Only Admin or Order Manager can edit or delete orders."
@@ -503,7 +526,9 @@ private fun NewOrderTabContent(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
-                        modifier = Modifier.fillMaxWidth().testTag("admin_order_rule_banner")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_order_rule_banner")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -524,31 +549,80 @@ private fun NewOrderTabContent(
                         }
                     }
                 }
-            }
-        }
 
-        if (orders.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    title = "No Orders Created Yet",
-                    subtitle = "Select a toy and quantity above to generate a tracked production order with a unique Order ID."
-                )
-            }
-        } else {
-            items(orders, key = { "${it.userId}:${it.id}" }) { order ->
-                val canEditThisOrder = canEditOrders && (order.statusEnum != OrderStatus.DISPATCHED || canOverrideDispatched)
-                val canDeleteThisOrder = canDeleteOrders && ((order.statusEnum != OrderStatus.DISPATCHED && order.dispatchedQty == 0L) || canOverrideDispatched)
-                val recordedBy = formatRecordedByLabel(
-                    order.recordedByName, order.recordedByRole, order.recordedByUid, order.userId, usersById
-                )
-                OrderCard(
-                    order = order,
-                    recordedByLabel = recordedBy,
-                    canEditOrders = canEditThisOrder,
-                    canDeleteOrders = canDeleteThisOrder,
-                    onEditOrder = { editingOrder = order },
-                    onDelete = { deletingOrder = order }
-                )
+                if (orders.isEmpty()) {
+                    EmptyStateCard(
+                        title = "No Orders Created Yet",
+                        subtitle = "Select a toy and quantity above to generate a tracked production order with a unique Order ID."
+                    )
+                } else {
+                    val activeOrders = remember(orders) { orders.filter { (it.quantity - it.dispatchedQty) > 0L } }
+                    val completedOrders = remember(orders) { orders.filter { (it.quantity - it.dispatchedQty) <= 0L } }
+                    val orderedLedger = remember(activeOrders, completedOrders) { activeOrders + completedOrders }
+                    var showAllLedgerOrders by rememberSaveable { mutableStateOf(false) }
+                    val displayedLedgerOrders = if (showAllLedgerOrders) orderedLedger else orderedLedger.take(3)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        displayedLedgerOrders.forEachIndexed { idx, order ->
+                            val isCompletedOrder = (order.quantity - order.dispatchedQty) <= 0L
+                            val prevIsActive = idx > 0 && (displayedLedgerOrders[idx - 1].quantity - displayedLedgerOrders[idx - 1].dispatchedQty) > 0L
+                            if (isCompletedOrder && (prevIsActive || (idx == 0 && activeOrders.isEmpty()))) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = SuccessGreen.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f))
+                                ) {
+                                    Text(
+                                        text = "Completed Orders (${completedOrders.size})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SuccessGreen,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            val canEditThisOrder = canEditOrders && (order.statusEnum != OrderStatus.DISPATCHED || canOverrideDispatched)
+                            val canDeleteThisOrder = canDeleteOrders && ((order.statusEnum != OrderStatus.DISPATCHED && order.dispatchedQty == 0L) || canOverrideDispatched)
+                            val recordedBy = formatRecordedByLabel(
+                                order.recordedByName, order.recordedByRole, order.recordedByUid, order.userId, usersById
+                            )
+                            val matchingToy = remember(order.toyId, order.toyCode, order.toyName, toys) {
+                                toys.firstOrNull { it.id == order.toyId && !it.photoUri.isNullOrBlank() }
+                                    ?: toys.firstOrNull { it.toyCode.equals(order.toyCode, ignoreCase = true) && !it.photoUri.isNullOrBlank() }
+                                    ?: toys.firstOrNull { it.toyName.trim().equals(order.toyName.trim(), ignoreCase = true) && !it.photoUri.isNullOrBlank() }
+                                    ?: toys.firstOrNull { it.id == order.toyId }
+                            }
+                            OrderCard(
+                                order = order,
+                                toyPhotoUri = matchingToy?.photoUri,
+                                recordedByLabel = recordedBy,
+                                canEditOrders = canEditThisOrder,
+                                canDeleteOrders = canDeleteThisOrder,
+                                onEditOrder = { editingOrder = order },
+                                onDelete = { deletingOrder = order }
+                            )
+                        }
+                        if (orderedLedger.size > 3) {
+                            TextButton(
+                                onClick = { showAllLedgerOrders = !showAllLedgerOrders },
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .testTag("orders_ledger_show_more_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (showAllLedgerOrders) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (showAllLedgerOrders) "Show Less" else "Show More (${orderedLedger.size - 3} more)",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -856,6 +930,7 @@ private fun NewOrderTabContent(
 @Composable
 private fun OrderCard(
     order: ToyOrder,
+    toyPhotoUri: String? = null,
     recordedByLabel: String?,
     canEditOrders: Boolean,
     canDeleteOrders: Boolean,
@@ -868,18 +943,56 @@ private fun OrderCard(
         OrderStatus.PARTIALLY_ASSIGNED -> WarningAmber
         OrderStatus.PENDING -> MaterialTheme.colorScheme.secondary
     }
+    val (statusIcon, statusLabel) = when (order.statusEnum) {
+        OrderStatus.DISPATCHED -> Icons.Default.CheckCircle to order.statusEnum.label
+        OrderStatus.IN_PRODUCTION, OrderStatus.PARTIALLY_DISPATCHED -> Icons.Default.Sync to order.statusEnum.label
+        OrderStatus.PARTIALLY_ASSIGNED, OrderStatus.PENDING -> Icons.Default.Schedule to order.statusEnum.label
+    }
     var expanded by rememberSaveable(order.id) { mutableStateOf(false) }
 
     Card(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("order_card_${order.id}")
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Styled Title pill matching Attachment 2
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFFFDF0E5),
+                border = BorderStroke(1.2.dp, Color(0xFFECCDB8)),
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .testTag("order_title_chip_${order.id}")
+            ) {
+                Text(
+                    text = order.orderCode,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 18.sp,
+                        letterSpacing = 0.3.sp
+                    ),
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF3E2723),
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
+
+            // Row with toy photo, status pill, toy details, and expand/delete controls
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -887,59 +1000,87 @@ private fun OrderCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val photoModel = rememberSyncedPhotoModel(toyPhotoUri, R.drawable.img_toy_placeholder)
+                    val placeholderPainter = painterResource(R.drawable.img_toy_placeholder)
+                    AsyncImage(
+                        model = photoModel,
+                        contentDescription = order.toyName,
+                        placeholder = placeholderPainter,
+                        error = placeholderPainter,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+                                RoundedCornerShape(12.dp)
+                            ),
+                        contentScale = ContentScale.Crop
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Text(
-                            text = order.orderCode,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
                         Surface(
-                            color = statusColor.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(6.dp)
+                            shape = RoundedCornerShape(999.dp),
+                            color = statusColor.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+                            shadowElevation = 0.dp
                         ) {
-                            Text(
-                                text = order.statusEnum.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = statusColor,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = "${order.toyName} (${order.toyCode})",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${order.quantity} ordered • ${order.assignedQty} assigned • ${order.dispatchedQty} disp.",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = buildString {
-                            append("Due ${formatDate(order.desiredDispatchDateMillis)}")
-                            if (recordedByLabel != null) {
-                                append(" • ")
-                                append(recordedByLabel)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = statusIcon,
+                                    contentDescription = null,
+                                    tint = statusColor,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = statusLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                    color = statusColor,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        }
+                        Text(
+                            text = "${order.toyName} (${order.toyCode})",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${order.quantity} ordered • ${order.assignedQty} assigned • ${order.dispatchedQty} disp.",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = buildString {
+                                append("Due ${formatDate(order.desiredDispatchDateMillis)}")
+                                if (recordedByLabel != null) {
+                                    append(" • ")
+                                    append(recordedByLabel)
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -980,6 +1121,7 @@ private fun OrderCard(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.42f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -995,23 +1137,35 @@ private fun OrderCard(
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Order Date: ${formatDate(order.orderDateMillis)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Desired Dispatch: ${formatDate(order.desiredDispatchDateMillis)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (recordedByLabel != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
-                                text = recordedByLabel,
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "Order Date: ${formatDate(order.orderDateMillis)}",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Text(
+                                text = "Desired Dispatch: ${formatDate(order.desiredDispatchDateMillis)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (recordedByLabel != null) {
+                                Text(
+                                    text = recordedByLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
 
@@ -1140,8 +1294,9 @@ private fun ArtisanPlacementTabContent(
                     icon = Icons.Default.AssignmentInd,
                     expanded = artisanPlacementExpanded,
                     onToggle = { artisanPlacementExpanded = !artisanPlacementExpanded },
-                    headerTestTag = "artisan_placement_capsule_header",
                     badgeText = if (activeArtisans.isNotEmpty()) "${activeArtisans.size} active" else null,
+                    borderColor = MaterialTheme.colorScheme.primary,
+                    headerTestTag = "artisan_placement_capsule_header",
                     modifier = Modifier.testTag("artisan_placement_capsule")
                 ) {
                     Column(
@@ -1152,7 +1307,7 @@ private fun ArtisanPlacementTabContent(
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -1328,9 +1483,9 @@ private fun ArtisanPlacementTabContent(
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
                                         border = BorderStroke(
-                                            1.dp,
-                                            if (rowErr != null) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
-                                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                                            1.2.dp,
+                                            if (rowErr != null) MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
+                                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
                                         ),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -1489,9 +1644,9 @@ private fun ArtisanPlacementTabContent(
                                 color = if (exceedsPending) MaterialTheme.colorScheme.errorContainer
                                 else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                                 border = BorderStroke(
-                                    1.dp,
-                                    if (exceedsPending) MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                    1.2.dp,
+                                    if (exceedsPending) MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                                 ),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
@@ -1585,8 +1740,9 @@ private fun ArtisanPlacementTabContent(
                 icon = Icons.AutoMirrored.Filled.Assignment,
                 expanded = assignmentsExpanded,
                 onToggle = { assignmentsExpanded = !assignmentsExpanded },
-                headerTestTag = "active_artisan_assignments_header",
                 badgeText = "${assignments.size}",
+                borderColor = MaterialTheme.colorScheme.secondary,
+                headerTestTag = "active_artisan_assignments_header",
                 modifier = Modifier.testTag("active_artisan_assignments_capsule")
             ) {
                 if (assignments.isEmpty()) {
@@ -1603,7 +1759,7 @@ private fun ArtisanPlacementTabContent(
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(

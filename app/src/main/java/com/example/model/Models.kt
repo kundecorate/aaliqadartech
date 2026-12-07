@@ -283,6 +283,7 @@ data class ArtisanBirthdayEntry(
     val artisanId: String = "",
     val artisanName: String = "",
     val dobMillis: Long? = null,
+    val warasMillis: Long? = null,
     val active: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -293,6 +294,7 @@ data class ArtisanBirthdayEntry(
             userId = userId,
             artisanName = artisanName,
             dobMillis = dobMillis,
+            warasMillis = warasMillis,
             active = active
         )
 }

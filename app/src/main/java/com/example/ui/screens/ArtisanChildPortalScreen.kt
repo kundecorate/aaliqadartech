@@ -32,8 +32,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CurrencyRupee
@@ -50,8 +52,10 @@ import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -78,12 +82,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -97,6 +105,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.Artisan
@@ -125,6 +134,7 @@ import com.example.ui.components.BrandAttributionTagline
 import com.example.ui.components.CompactFormTextField
 import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.DatePickerField
+import com.example.ui.components.CollapsibleSectionCapsule
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ReadOnlyDispatchCalendarCard
 import com.example.ui.components.bringIntoViewOnIme
@@ -134,7 +144,11 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.model.BirthdayWishEngine
 import com.example.ui.components.BirthdayWishDialog
 import com.example.ui.components.ChildBirthdayBanner
+import com.example.ui.components.ChildWarasBanner
+import com.example.ui.components.DawoodiBohraDateDisplayChip
 import com.example.ui.components.OtherUsersBirthdayBanner
+import com.example.ui.components.OtherUsersWarasBanner
+import com.example.ui.components.WarasWishDialog
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
 import kotlinx.coroutines.delay
@@ -216,9 +230,18 @@ fun ArtisanChildPortalScreen(
         calendarItems.associate { it.assignmentId to it.dispatchDateMillis }
     }
 
+    val productionByAssignment = remember(assignments, progressEvents) {
+        assignments.associate { asg ->
+            asg.id to Validators.computeAssignmentProductionProgress(asg, progressEvents)
+        }
+    }
     val totalAssignedQty = remember(assignments) { assignments.sumOf { it.qtyAssigned } }
-    val totalCompletedQty = remember(assignments) { assignments.sumOf { it.completedQty } }
-    val totalPendingQty = remember(assignments) { assignments.sumOf { it.pendingBalanceQty } }
+    val totalCompletedQty = remember(productionByAssignment) {
+        productionByAssignment.values.sumOf { it.completedQty }
+    }
+    val totalPendingQty = remember(productionByAssignment) {
+        productionByAssignment.values.sumOf { it.pendingPiecesQty }
+    }
     val productionProgress = if (totalAssignedQty > 0L) {
         (totalCompletedQty.toFloat() / totalAssignedQty.toFloat()).coerceIn(0f, 1f)
     } else 0f
@@ -227,7 +250,10 @@ fun ArtisanChildPortalScreen(
     var collectTarget by remember { mutableStateOf<AssignmentFinancialStatus?>(null) }
     var progressTarget by remember { mutableStateOf<ArtisanAssignment?>(null) }
     var wishTargetArtisan by remember { mutableStateOf<Artisan?>(null) }
+    var warasWishTargetArtisan by remember { mutableStateOf<Artisan?>(null) }
     var showUnpairConfirm by remember { mutableStateOf(false) }
+    var collectionsExpanded by rememberSaveable { mutableStateOf(false) }
+    var progressLogExpanded by rememberSaveable { mutableStateOf(false) }
 
     var currentDayKey by remember { mutableStateOf(DispatchCalendarEngine.formatLocalDateKey()) }
     var daytimeGreeting by remember { mutableStateOf(currentLocalDaytimeGreeting()) }
@@ -250,6 +276,15 @@ fun ArtisanChildPortalScreen(
             excludeArtisanId = artisanId
         )
     }
+    val isOwnWarasToday = remember(artisanProfile, currentDayKey) {
+        artisanProfile != null && BirthdayWishEngine.isWarasToday(artisanProfile.effectiveWarasMillis)
+    }
+    val otherWarasArtisansToday = remember(fellowBirthdayArtisans, artisanId, currentDayKey) {
+        BirthdayWishEngine.otherWarasArtisansToday(
+            artisans = fellowBirthdayArtisans,
+            excludeArtisanId = artisanId
+        )
+    }
 
     val displayName = artisanProfile?.artisanName?.ifBlank { null } ?: artisanName.ifBlank { "Artisan" }
 
@@ -264,13 +299,23 @@ fun ArtisanChildPortalScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Hero Artisan Profile Banner
+            // Hero Artisan Profile Banner / Workflow Capsule
             item(key = "child_hero_banner") {
+                val workflowShape = RoundedCornerShape(24.dp)
                 Card(
-                    shape = RoundedCornerShape(24.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                    shape = workflowShape,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = workflowShape,
+                            clip = false,
+                            ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                            spotColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.20f)
+                        )
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Box(modifier = Modifier.fillMaxWidth()) {
@@ -534,6 +579,13 @@ fun ArtisanChildPortalScreen(
                 }
             }
 
+            item(key = "child_dawoodi_bohra_date_chip") {
+                DawoodiBohraDateDisplayChip(
+                    chipTestTag = "child_dawoodi_bohra_date_chip",
+                    dateTextTestTag = "child_misri_date_text"
+                )
+            }
+
             val birthdayArtisan = artisanProfile
             if (isOwnBirthdayToday && birthdayArtisan != null) {
                 item(key = "child_birthday_banner") {
@@ -550,6 +602,25 @@ fun ArtisanChildPortalScreen(
                         birthdayArtisans = otherBirthdayArtisansToday,
                         adminName = adminName,
                         onOpenWishDialog = { wishTargetArtisan = it }
+                    )
+                }
+            }
+
+            if (isOwnWarasToday && birthdayArtisan != null) {
+                item(key = "child_waras_banner") {
+                    ChildWarasBanner(
+                        artisan = birthdayArtisan,
+                        adminName = adminName
+                    )
+                }
+            }
+
+            if (otherWarasArtisansToday.isNotEmpty()) {
+                item(key = "child_other_users_waras_banner") {
+                    OtherUsersWarasBanner(
+                        warasArtisans = otherWarasArtisansToday,
+                        adminName = adminName,
+                        onOpenWishDialog = { warasWishTargetArtisan = it }
                     )
                 }
             }
@@ -663,9 +734,11 @@ fun ArtisanChildPortalScreen(
                 item(key = "child_assigned_orders_capsule") {
                     ChildAssignedOrdersCapsule(
                         perOrder = financialSummary.perOrder,
+                        productionByAssignment = productionByAssignment,
                         totalPendingQty = totalPendingQty,
                         toys = toys,
                         toyById = toyById,
+                        progressEvents = progressEvents,
                         dispatchDateByAssignmentId = dispatchDateByAssignmentId,
                         todayStartMillis = todayStart,
                         onUpdateProgress = { progressTarget = it },
@@ -683,47 +756,61 @@ fun ArtisanChildPortalScreen(
             // Payments & Progress Log Section
             if (selectedSection == ChildDashboardSection.ALL || selectedSection == ChildDashboardSection.ACTIVITY) {
                 if (collections.isNotEmpty() || selectedSection == ChildDashboardSection.ACTIVITY) {
-                    item(key = "child_collections_header") {
-                        ChildSectionHeader(
-                            icon = Icons.Default.Payments,
+                    item(key = "child_collections_capsule") {
+                        CollapsibleSectionCapsule(
                             title = "Payment Submissions & Verification",
-                            count = collections.size,
-                            accent = SuccessGreen
-                        )
-                    }
-                    if (collections.isEmpty()) {
-                        item(key = "child_collections_empty") {
-                            EmptyStateCard(
-                                title = "No Payment Submissions Yet",
-                                subtitle = "Use 'Submit Pay' on any order above to record your payment for Admin verification."
-                            )
-                        }
-                    } else {
-                        items(collections.take(10), key = { "col_${it.id}" }) { col ->
-                            ChildCollectionSubmissionCard(col = col)
+                            subtitle = if (collections.isEmpty()) "No payment submissions yet" else "${collections.size} submissions",
+                            icon = Icons.Default.Payments,
+                            expanded = collectionsExpanded,
+                            onToggle = { collectionsExpanded = !collectionsExpanded },
+                            badgeText = "${collections.size}",
+                            borderColor = MaterialTheme.colorScheme.primary,
+                            headerTestTag = "child_collections_capsule_header",
+                            modifier = Modifier.testTag("child_collections_capsule")
+                        ) {
+                            if (collections.isEmpty()) {
+                                EmptyStateCard(
+                                    title = "No Payment Submissions Yet",
+                                    subtitle = "Use 'Submit Pay' on any order above to record your payment for Admin verification."
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    collections.take(10).forEach { col ->
+                                        ChildCollectionSubmissionCard(col = col)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
                 if (progressEvents.isNotEmpty() || selectedSection == ChildDashboardSection.ACTIVITY) {
-                    item(key = "child_progress_header") {
-                        ChildSectionHeader(
-                            icon = Icons.Default.History,
+                    item(key = "child_progress_capsule") {
+                        CollapsibleSectionCapsule(
                             title = "Recent Progress Sync Log",
-                            count = progressEvents.size,
-                            accent = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                    if (progressEvents.isEmpty()) {
-                        item(key = "child_progress_empty") {
-                            EmptyStateCard(
-                                title = "No Progress Updates Sent",
-                                subtitle = "Tap 'Progress' on an order to notify the center when pieces are ready."
-                            )
-                        }
-                    } else {
-                        items(progressEvents.take(6), key = { "evt_${it.id}" }) { evt ->
-                            ChildProgressLogCard(evt = evt)
+                            subtitle = if (progressEvents.isEmpty()) "No progress updates sent" else "${progressEvents.size} updates",
+                            icon = Icons.Default.History,
+                            expanded = progressLogExpanded,
+                            onToggle = { progressLogExpanded = !progressLogExpanded },
+                            badgeText = "${progressEvents.size}",
+                            badgeContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            badgeContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            borderColor = MaterialTheme.colorScheme.secondary,
+                            headerTestTag = "child_progress_capsule_header",
+                            modifier = Modifier.testTag("child_progress_capsule")
+                        ) {
+                            if (progressEvents.isEmpty()) {
+                                EmptyStateCard(
+                                    title = "No Progress Updates Sent",
+                                    subtitle = "Tap 'Progress' on an order to notify the center when pieces are ready."
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    progressEvents.take(6).forEach { evt ->
+                                        ChildProgressLogCard(evt = evt)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -735,7 +822,7 @@ fun ArtisanChildPortalScreen(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                    shadowElevation = 2.dp,
+                    shadowElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -777,8 +864,12 @@ fun ArtisanChildPortalScreen(
     }
 
     progressTarget?.let { assignment ->
+        val pendingQty = productionByAssignment[assignment.id]?.pendingPiecesQty ?: assignment.pendingBalanceQty
+        val isPendingReview = progressEvents.any { it.assignmentId == assignment.id && it.statusEnum == ProgressEventStatus.PENDING_REVIEW }
         ChildProgressUpdateDialog(
             assignment = assignment,
+            pendingQty = pendingQty,
+            hasPendingReview = isPendingReview,
             isSubmitting = isSubmitting,
             onSubmit = { qtyDelta, note ->
                 onSubmitProgress(assignment, qtyDelta, note) {
@@ -808,6 +899,14 @@ fun ArtisanChildPortalScreen(
             artisan = target,
             adminName = adminName,
             onDismiss = { wishTargetArtisan = null }
+        )
+    }
+
+    warasWishTargetArtisan?.let { target ->
+        WarasWishDialog(
+            artisan = target,
+            adminName = adminName,
+            onDismiss = { warasWishTargetArtisan = null }
         )
     }
 }
@@ -866,23 +965,106 @@ private fun ChildSectionHeader(
     }
 }
 
+private fun resolveToyForAssignment(
+    assignment: ArtisanAssignment,
+    toys: List<Toy>,
+    toyById: Map<String, Toy>
+): Toy? {
+    val byId = toyById[assignment.toyId]
+    if (byId != null && !byId.photoUri.isNullOrBlank()) return byId
+    val cleanName = assignment.toyName.trim()
+    val byNameWithPhoto = toys.firstOrNull {
+        it.toyName.trim().equals(cleanName, ignoreCase = true) && !it.photoUri.isNullOrBlank()
+    }
+    return byId ?: byNameWithPhoto ?: toys.firstOrNull {
+        it.toyName.trim().equals(cleanName, ignoreCase = true)
+    }
+}
+
+@Composable
+private fun ChildOrderStatusTag(
+    statusLabel: String,
+    statusColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val readableStatusText = readableAccentColor(statusColor)
+    val statusIcon: ImageVector = when (statusLabel) {
+        "Completed" -> Icons.Default.CheckCircle
+        "Overdue" -> Icons.Default.Warning
+        "Due Today" -> Icons.Default.Today
+        "Due Soon" -> Icons.Default.Schedule
+        else -> Icons.Default.Autorenew
+    }
+    val pillShape = RoundedCornerShape(999.dp)
+    Surface(
+        shape = pillShape,
+        color = Color.Transparent,
+        border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.45f)),
+        shadowElevation = 0.dp,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .background(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            statusColor.copy(alpha = 0.18f),
+                            statusColor.copy(alpha = 0.08f)
+                        )
+                    ),
+                    shape = pillShape
+                )
+                .padding(start = 5.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(statusColor.copy(alpha = 0.20f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = statusIcon,
+                    contentDescription = null,
+                    tint = readableStatusText,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    letterSpacing = 0.2.sp
+                ),
+                fontWeight = FontWeight.Bold,
+                color = readableStatusText,
+                maxLines = 1
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChildAssignedOrderCard(
     status: AssignmentFinancialStatus,
+    production: Validators.AssignmentProductionProgress,
     toy: Toy?,
     dispatchDateMillis: Long,
     todayStartMillis: Long,
+    hasPendingReviewProgress: Boolean = false,
     onUpdateProgress: () -> Unit,
     onSubmitPayment: () -> Unit
 ) {
     val asg = status.assignment
     val progressRatio = if (asg.qtyAssigned > 0L) {
-        (asg.completedQty.toFloat() / asg.qtyAssigned.toFloat()).coerceIn(0f, 1f)
+        (production.completedQty.toFloat() / asg.qtyAssigned.toFloat()).coerceIn(0f, 1f)
     } else 0f
     val dispatchStart = if (dispatchDateMillis > 0L) startOfDayMillis(dispatchDateMillis) else 0L
     val (statusLabel, statusColor) = when {
-        asg.pendingBalanceQty == 0L -> "Completed" to SuccessGreen
+        production.pendingPiecesQty == 0L -> "Completed" to SuccessGreen
         dispatchStart in 1L until todayStartMillis -> "Overdue" to CoralWarm
         dispatchStart == todayStartMillis -> "Due Today" to CoralWarm
         dispatchStart > 0L && (dispatchStart - todayStartMillis) <= 3L * 86_400_000L -> "Due Soon" to WarningAmber
@@ -890,12 +1072,14 @@ private fun ChildAssignedOrderCard(
     }
     val readableStatusText = readableAccentColor(statusColor)
     var expanded by rememberSaveable(asg.id) { mutableStateOf(false) }
+    var showPhotoPreview by remember { mutableStateOf(false) }
+    val hasSavedPhoto = !toy?.photoUri.isNullOrBlank()
 
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.5f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("child_order_card_${asg.id}")
@@ -925,51 +1109,61 @@ private fun ChildAssignedOrderCard(
                         placeholder = toyPlaceholder,
                         error = toyPlaceholder,
                         modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .border(
                                 1.dp,
                                 MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                                RoundedCornerShape(10.dp)
+                                RoundedCornerShape(12.dp)
+                            )
+                            .then(
+                                if (hasSavedPhoto) {
+                                    Modifier.clickable { showPhotoPreview = true }
+                                } else Modifier
                             )
                             .testTag("child_order_toy_photo_${asg.id}"),
                         contentScale = ContentScale.Crop
                     )
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFFDF0E5),
+                                border = BorderStroke(1.dp, Color(0xFFECCDB8)),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .testTag("child_order_code_${asg.id}")
                             ) {
                                 Text(
                                     text = asg.orderCode,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 15.sp,
+                                        letterSpacing = 0.2.sp
+                                    ),
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    color = Color(0xFF3E2723),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = statusColor.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f))
-                            ) {
-                                Text(
-                                    text = statusLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = readableStatusText,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
+                            ChildOrderStatusTag(
+                                statusLabel = statusLabel,
+                                statusColor = statusColor,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .testTag("child_order_status_tag_${asg.id}")
+                            )
                         }
                         Text(
                             text = asg.toyName,
@@ -1000,13 +1194,64 @@ private fun ChildAssignedOrderCard(
                             )
                         }
                         Text(
-                            text = "${asg.completedQty}/${asg.qtyAssigned} pcs • Mat: ${formatInr(status.assignedMaterialCost)} • To Collect: ${formatInr(status.unpaidBalance)}",
+                            text = "${production.completedQty}/${asg.qtyAssigned} pcs • Mat: ${formatInr(status.assignedMaterialCost)} • To Collect: ${formatInr(status.unpaidBalance)}",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                             fontFamily = JetBrainsMonoFontFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+
+                if (showPhotoPreview && toy != null && hasSavedPhoto) {
+                    Dialog(onDismissRequest = { showPhotoPreview = false }) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                            shadowElevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${asg.orderCode} • ${toy.toyName}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    IconButton(
+                                        onClick = { showPhotoPreview = false },
+                                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = "Close preview")
+                                    }
+                                }
+                                AsyncImage(
+                                    model = rememberSyncedPhotoModel(toy.photoUri, R.drawable.img_toy_placeholder),
+                                    contentDescription = toy.toyName,
+                                    placeholder = painterResource(R.drawable.img_toy_placeholder),
+                                    error = painterResource(R.drawable.img_toy_placeholder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(260.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1041,7 +1286,7 @@ private fun ChildAssignedOrderCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "${asg.completedQty}/${asg.qtyAssigned} pcs",
+                        text = "${production.completedQty}/${asg.qtyAssigned} pcs",
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
@@ -1224,18 +1469,27 @@ private fun ChildAssignedOrderCard(
             ) {
                 OutlinedButton(
                     onClick = onUpdateProgress,
-                    enabled = asg.pendingBalanceQty > 0L,
+                    enabled = production.pendingPiecesQty > 0L && !hasPendingReviewProgress,
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .testTag("child_progress_${asg.id}")
                 ) {
-                    Icon(Icons.Default.Update, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                        imageVector = if (hasPendingReviewProgress) Icons.Default.Schedule else Icons.Default.Update,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(Modifier.width(5.dp))
-                    Text("Progress", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = if (hasPendingReviewProgress) "In Review" else "Progress",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 FilledTonalButton(
                     onClick = onSubmitPayment,
+                    enabled = status.unpaidBalance > 0.0,
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -1243,7 +1497,7 @@ private fun ChildAssignedOrderCard(
                 ) {
                     Icon(Icons.Default.CurrencyRupee, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("Submit Pay", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (status.unpaidBalance > 0.0) "Submit Pay" else "Settled", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
                 }
@@ -1271,7 +1525,7 @@ private fun ChildCollectionSubmissionCard(col: ArtisanPaymentCollection) {
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.2.dp, badgeColor.copy(alpha = 0.52f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1349,7 +1603,7 @@ private fun ChildProgressLogCard(evt: ArtisanProgressEvent) {
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.5f)),
-        shadowElevation = 4.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1416,12 +1670,19 @@ private fun ChildMetricTile(
     modifier: Modifier = Modifier
 ) {
     val readableAccent = readableAccentColor(accent)
+    val tileShape = RoundedCornerShape(18.dp)
     Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
+        modifier = modifier.shadow(
+            elevation = 6.dp,
+            shape = tileShape,
+            clip = false,
+            ambientColor = accent.copy(alpha = 0.22f),
+            spotColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.16f)
+        ),
+        shape = tileShape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.3.dp, accent.copy(alpha = 0.55f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -1502,7 +1763,7 @@ private fun ChildPaymentSubmissionDialog(
         compact = true,
         confirmButton = {
             Button(
-                enabled = !isSubmitting,
+                enabled = !isSubmitting && status.unpaidBalance > 0.0,
                 onClick = {
                     showValidation = true
                     if (Validators.validatePositiveDouble(amountText, "Payment Amount") == null) {
@@ -1511,7 +1772,7 @@ private fun ChildPaymentSubmissionDialog(
                 },
                 modifier = Modifier.testTag("submit_child_payment_button")
             ) {
-                Text("Submit for Verification")
+                Text(if (status.unpaidBalance > 0.0) "Submit for Verification" else "Already Settled")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
@@ -1595,14 +1856,18 @@ private fun ChildPaymentSubmissionDialog(
 @Composable
 private fun ChildProgressUpdateDialog(
     assignment: ArtisanAssignment,
+    pendingQty: Long,
+    hasPendingReview: Boolean = false,
     isSubmitting: Boolean,
     onSubmit: (qtyDelta: Long, note: String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var qtyText by remember { mutableStateOf("1") }
+    var qtyText by remember(assignment.id, pendingQty) {
+        mutableStateOf(if (pendingQty > 0L) pendingQty.toString() else "")
+    }
     var note by remember { mutableStateOf("") }
     var showValidation by remember { mutableStateOf(false) }
-    val pending = assignment.pendingBalanceQty
+    val pending = pendingQty
     val parsed = qtyText.trim().toLongOrNull()
     val qtyErr = if (showValidation) {
         when {
@@ -1613,13 +1878,14 @@ private fun ChildProgressUpdateDialog(
     } else null
 
     val focusManager = LocalFocusManager.current
+    val qtyFocusRequester = remember { FocusRequester() }
     AppFormDialog(
         onDismissRequest = onDismiss,
         title = "Report Production Progress",
         compact = true,
         confirmButton = {
             Button(
-                enabled = !isSubmitting,
+                enabled = !isSubmitting && !hasPendingReview,
                 onClick = {
                     showValidation = true
                     val q = qtyText.trim().toLongOrNull()
@@ -1629,11 +1895,39 @@ private fun ChildProgressUpdateDialog(
                 },
                 modifier = Modifier.testTag("submit_child_progress_button")
             ) {
-                Text("Queue Update")
+                Text(if (hasPendingReview) "In Admin Review" else "Queue Update")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     ) {
+                var isQtyFieldPositioned by remember(assignment.id) { mutableStateOf(false) }
+                LaunchedEffect(assignment.id, hasPendingReview, isQtyFieldPositioned) {
+                    if (!hasPendingReview && isQtyFieldPositioned) {
+                        delay(60L)
+                        runCatching { qtyFocusRequester.requestFocus() }
+                    }
+                }
+                if (hasPendingReview) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = WarningAmber.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.40f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Schedule, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "A progress update for this order is currently under Admin verification. No new progress can be reported until reviewed.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = "${assignment.orderCode} • ${assignment.toyName}\nRemaining Pending: $pending pcs",
                     style = MaterialTheme.typography.bodySmall,
@@ -1652,7 +1946,10 @@ private fun ChildProgressUpdateDialog(
                     keyboardActions = KeyboardActions(
                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     ),
-                    inputModifier = Modifier.testTag("child_progress_qty_input")
+                    inputModifier = Modifier
+                        .focusRequester(qtyFocusRequester)
+                        .onGloballyPositioned { isQtyFieldPositioned = true }
+                        .testTag("child_progress_qty_input")
                 )
                 CompactFormTextField(
                     value = note,
@@ -1737,9 +2034,11 @@ fun PairChildDeviceDialog(
 @Composable
 private fun ChildAssignedOrdersCapsule(
     perOrder: List<AssignmentFinancialStatus>,
+    productionByAssignment: Map<String, Validators.AssignmentProductionProgress>,
     totalPendingQty: Long,
     toys: List<Toy>,
     toyById: Map<String, Toy>,
+    progressEvents: List<ArtisanProgressEvent> = emptyList(),
     dispatchDateByAssignmentId: Map<String, Long>,
     todayStartMillis: Long,
     onUpdateProgress: (ArtisanAssignment) -> Unit,
@@ -1752,7 +2051,7 @@ private fun ChildAssignedOrdersCapsule(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.4.dp, secondaryAccent.copy(alpha = 0.58f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("child_assigned_orders_capsule")
@@ -1833,6 +2132,15 @@ private fun ChildAssignedOrdersCapsule(
                 }
             }
 
+            val (activeOrders, completedOrders) = remember(perOrder, productionByAssignment) {
+                perOrder.partition { status ->
+                    val prod = productionByAssignment[status.assignment.id]
+                        ?: Validators.computeAssignmentProductionProgress(status.assignment, emptyList())
+                    prod.pendingPiecesQty > 0L
+                }
+            }
+            var completedOrdersExpanded by rememberSaveable { mutableStateOf(false) }
+
             AnimatedVisibility(visible = expanded) {
                 Column(
                     modifier = Modifier
@@ -1847,18 +2155,106 @@ private fun ChildAssignedOrdersCapsule(
                             subtitle = "Orders assigned to you on the Mother App will appear here automatically."
                         )
                     } else {
-                        perOrder.forEach { status ->
-                            val toy = toyById[status.assignment.toyId]
-                                ?: toys.firstOrNull { it.toyName.equals(status.assignment.toyName, ignoreCase = true) }
-                            val dispatchDate = dispatchDateByAssignmentId[status.assignment.id] ?: 0L
-                            ChildAssignedOrderCard(
-                                status = status,
-                                toy = toy,
-                                dispatchDateMillis = dispatchDate,
-                                todayStartMillis = todayStartMillis,
-                                onUpdateProgress = { onUpdateProgress(status.assignment) },
-                                onSubmitPayment = { onSubmitPayment(status) }
-                            )
+                        if (activeOrders.isNotEmpty()) {
+                            activeOrders.forEach { status ->
+                                val toy = resolveToyForAssignment(status.assignment, toys, toyById)
+                                val dispatchDate = dispatchDateByAssignmentId[status.assignment.id] ?: 0L
+                                val production = productionByAssignment[status.assignment.id]
+                                    ?: Validators.computeAssignmentProductionProgress(status.assignment, emptyList())
+                                val isPendingReview = progressEvents.any {
+                                    it.assignmentId == status.assignment.id && it.statusEnum == ProgressEventStatus.PENDING_REVIEW
+                                }
+                                ChildAssignedOrderCard(
+                                    status = status,
+                                    production = production,
+                                    toy = toy,
+                                    dispatchDateMillis = dispatchDate,
+                                    todayStartMillis = todayStartMillis,
+                                    hasPendingReviewProgress = isPendingReview,
+                                    onUpdateProgress = { onUpdateProgress(status.assignment) },
+                                    onSubmitPayment = { onSubmitPayment(status) }
+                                )
+                            }
+                        }
+                        if (completedOrders.isNotEmpty()) {
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)),
+                                border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.45f)),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("child_completed_orders_capsule")
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { completedOrdersExpanded = !completedOrdersExpanded }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = SuccessGreen.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = "Orders Completed",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = SuccessGreen,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "${completedOrders.size} orders",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { completedOrdersExpanded = !completedOrdersExpanded },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (completedOrdersExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                contentDescription = if (completedOrdersExpanded) "Collapse completed orders" else "Expand completed orders",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    AnimatedVisibility(visible = completedOrdersExpanded) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                                            completedOrders.forEach { status ->
+                                                val toy = resolveToyForAssignment(status.assignment, toys, toyById)
+                                                val dispatchDate = dispatchDateByAssignmentId[status.assignment.id] ?: 0L
+                                                val production = productionByAssignment[status.assignment.id]
+                                                    ?: Validators.computeAssignmentProductionProgress(status.assignment, emptyList())
+                                                ChildAssignedOrderCard(
+                                                    status = status,
+                                                    production = production,
+                                                    toy = toy,
+                                                    dispatchDateMillis = dispatchDate,
+                                                    todayStartMillis = todayStartMillis,
+                                                    onUpdateProgress = { onUpdateProgress(status.assignment) },
+                                                    onSubmitPayment = { onSubmitPayment(status) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1883,7 +2279,7 @@ private fun HtOfficeReceivedCapsule(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.4.dp, SuccessGreen.copy(alpha = 0.58f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("child_ht_office_capsule")

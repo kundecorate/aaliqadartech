@@ -104,6 +104,7 @@
         "artisanId": { "type": "string", "description": "Referenced Artisan ID." },
         "artisanName": { "type": "string", "description": "Artisan display name." },
         "dobMillis": { "type": "integer", "description": "Optional Artisan date of birth in UTC-midnight epoch milliseconds." },
+        "warasMillis": { "type": "integer", "description": "Optional Artisan Waras Date in epoch milliseconds." },
         "active": { "type": "boolean", "description": "Whether the artisan is active." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },

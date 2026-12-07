@@ -1,12 +1,16 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,8 +36,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Celebration
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -42,11 +51,16 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PauseCircle
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Update
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,22 +89,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.model.Artisan
 import com.example.model.ArtisanAssignment
 import com.example.model.ArtisanChildSession
@@ -123,7 +144,10 @@ import com.example.ui.components.MediaPickerField
 import com.example.ui.components.MisriDatePickerField
 import com.example.ui.components.OptionalDobPickerField
 import com.example.ui.components.RoleRestrictedBanner
+import com.example.ui.components.WarasCelebrationBanner
+import com.example.ui.components.WarasWishDialog
 import com.example.ui.components.bringIntoViewOnIme
+import com.example.ui.components.rememberSyncedPhotoModel
 import com.example.ui.components.formatRecordedByLabel
 import com.example.ui.theme.CoralWarm
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -168,6 +192,7 @@ fun ArtisansScreen(
         onDone: () -> Unit
     ) -> Unit,
     onDeleteCollection: (String) -> Unit,
+    onDeleteProgress: (String) -> Unit = {},
     onVerifyCollection: (
         collection: ArtisanPaymentCollection,
         approve: Boolean,
@@ -187,8 +212,10 @@ fun ArtisansScreen(
     var deletingArtisan by remember { mutableStateOf<Artisan?>(null) }
     var collectTarget by remember { mutableStateOf<CollectTarget?>(null) }
     var deletingCollection by remember { mutableStateOf<ArtisanPaymentCollection?>(null) }
+    var deletingProgressEvent by remember { mutableStateOf<ArtisanProgressEvent?>(null) }
     var rejectingCollection by remember { mutableStateOf<ArtisanPaymentCollection?>(null) }
     var wishTargetArtisan by remember { mutableStateOf<Artisan?>(null) }
+    var warasWishTargetArtisan by remember { mutableStateOf<Artisan?>(null) }
 
     val canEdit = effectiveRole.canManageMasterData()
     val canCollect = effectiveRole.canCollectPayments()
@@ -198,6 +225,10 @@ fun ArtisansScreen(
     val birthdayArtisansToday = remember(artisans) { BirthdayWishEngine.birthdayArtisansToday(artisans) }
     val birthdayAdminName = remember(userProfile, usersById, birthdayArtisansToday) {
         BirthdayWishEngine.resolveAdminDisplayName(userProfile, usersById, birthdayArtisansToday.firstOrNull())
+    }
+    val warasArtisansToday = remember(artisans) { BirthdayWishEngine.warasArtisansToday(artisans) }
+    val warasAdminName = remember(userProfile, usersById, warasArtisansToday) {
+        BirthdayWishEngine.resolveAdminDisplayName(userProfile, usersById, warasArtisansToday.firstOrNull())
     }
 
     val pendingVerificationQueue = remember(collections) {
@@ -228,6 +259,26 @@ fun ArtisansScreen(
     }
     val activeArtisans = remember(filtered) { filtered.filter { it.active } }
     val inactiveArtisans = remember(filtered) { filtered.filter { !it.active } }
+    val activeReceivedSum = remember(activeArtisans, assignments, collections, toys) {
+        activeArtisans.sumOf { artisan ->
+            Validators.computeArtisanFinancialSummary(artisan.id, assignments, collections, toys).totalPaid
+        }
+    }
+    val activeReceivableSum = remember(activeArtisans, assignments, collections, toys) {
+        activeArtisans.sumOf { artisan ->
+            Validators.computeArtisanFinancialSummary(artisan.id, assignments, collections, toys).totalUnpaidToCollect
+        }
+    }
+    val inactiveReceivedSum = remember(inactiveArtisans, assignments, collections, toys) {
+        inactiveArtisans.sumOf { artisan ->
+            Validators.computeArtisanFinancialSummary(artisan.id, assignments, collections, toys).totalPaid
+        }
+    }
+    val inactiveReceivableSum = remember(inactiveArtisans, assignments, collections, toys) {
+        inactiveArtisans.sumOf { artisan ->
+            Validators.computeArtisanFinancialSummary(artisan.id, assignments, collections, toys).totalUnpaidToCollect
+        }
+    }
     val showActiveItems = activeGroupExpanded || (normalizedQuery.isNotBlank() && activeArtisans.isNotEmpty())
     val showInactiveItems = inactiveGroupExpanded || (normalizedQuery.isNotBlank() && inactiveArtisans.isNotEmpty())
 
@@ -291,18 +342,30 @@ fun ArtisansScreen(
                         }
                     }
 
+                    if (warasArtisansToday.isNotEmpty()) {
+                        item(key = "artisans_waras_banner") {
+                            WarasCelebrationBanner(
+                                warasArtisans = warasArtisansToday,
+                                adminName = warasAdminName,
+                                onOpenWishDialog = { warasWishTargetArtisan = it }
+                            )
+                        }
+                    }
+
                     if (pendingVerificationQueue.isNotEmpty() || pendingProgressQueue.isNotEmpty()) {
                         item {
                             AdminVerificationQueueCard(
                                 pendingCollections = pendingVerificationQueue,
                                 pendingProgress = pendingProgressQueue,
                                 canVerify = canVerify,
+                                canDelete = canDelete,
                                 isSubmitting = isSubmitting,
                                 onApprove = { col ->
                                     onVerifyCollection(col, true, "Verified by Admin") {}
                                 },
                                 onReject = { col -> rejectingCollection = col },
-                                onVerifyProgress = onVerifyProgress
+                                onVerifyProgress = onVerifyProgress,
+                                onDeleteProgress = { deletingProgressEvent = it }
                             )
                         }
                     }
@@ -330,6 +393,8 @@ fun ArtisansScreen(
                             ArtisanGroupHeader(
                                 title = "Active Artisans",
                                 count = activeArtisans.size,
+                                receivedSum = activeReceivedSum,
+                                receivableSum = activeReceivableSum,
                                 expanded = showActiveItems,
                                 isActiveGroup = true,
                                 onToggle = { activeGroupExpanded = !activeGroupExpanded },
@@ -370,6 +435,7 @@ fun ArtisansScreen(
                                     }
                                     ArtisanCard(
                                         artisan = artisan,
+                                        toys = toys,
                                         usersById = usersById,
                                         financialSummary = financialSummary,
                                         collections = artisanCollections,
@@ -385,6 +451,7 @@ fun ArtisansScreen(
                                         onDelete = { deletingArtisan = artisan },
                                         onCollectOrder = { status -> collectTarget = CollectTarget(artisan, status) },
                                         onDeleteCollection = { deletingCollection = it },
+                                        onDeleteProgress = { deletingProgressEvent = it },
                                         onApproveCollection = { col ->
                                             onVerifyCollection(col, true, "Verified by Admin") {}
                                         },
@@ -393,7 +460,8 @@ fun ArtisansScreen(
                                         onGenerateLinkCode = { onGenerateLinkCode(artisan) },
                                         onRevokeChildLink = { onRevokeChildLink(artisan) },
                                         onPreviewChildPortal = onPreviewChildPortal?.let { cb -> { cb(artisan) } },
-                                        onWishBirthday = { wishTargetArtisan = artisan }
+                                        onWishBirthday = { wishTargetArtisan = artisan },
+                                        onWishWaras = { warasWishTargetArtisan = artisan }
                                     )
                                 }
                             }
@@ -403,6 +471,8 @@ fun ArtisansScreen(
                             ArtisanGroupHeader(
                                 title = "Inactive Artisans",
                                 count = inactiveArtisans.size,
+                                receivedSum = inactiveReceivedSum,
+                                receivableSum = inactiveReceivableSum,
                                 expanded = showInactiveItems,
                                 isActiveGroup = false,
                                 onToggle = { inactiveGroupExpanded = !inactiveGroupExpanded },
@@ -443,6 +513,7 @@ fun ArtisansScreen(
                                     }
                                     ArtisanCard(
                                         artisan = artisan,
+                                        toys = toys,
                                         usersById = usersById,
                                         financialSummary = financialSummary,
                                         collections = artisanCollections,
@@ -458,6 +529,7 @@ fun ArtisansScreen(
                                         onDelete = { deletingArtisan = artisan },
                                         onCollectOrder = { status -> collectTarget = CollectTarget(artisan, status) },
                                         onDeleteCollection = { deletingCollection = it },
+                                        onDeleteProgress = { deletingProgressEvent = it },
                                         onApproveCollection = { col ->
                                             onVerifyCollection(col, true, "Verified by Admin") {}
                                         },
@@ -466,7 +538,8 @@ fun ArtisansScreen(
                                         onGenerateLinkCode = { onGenerateLinkCode(artisan) },
                                         onRevokeChildLink = { onRevokeChildLink(artisan) },
                                         onPreviewChildPortal = onPreviewChildPortal?.let { cb -> { cb(artisan) } },
-                                        onWishBirthday = { wishTargetArtisan = artisan }
+                                        onWishBirthday = { wishTargetArtisan = artisan },
+                                        onWishWaras = { warasWishTargetArtisan = artisan }
                                     )
                                 }
                             }
@@ -499,6 +572,17 @@ fun ArtisansScreen(
             artisan = celebrant,
             adminName = dialogAdminName,
             onDismiss = { wishTargetArtisan = null }
+        )
+    }
+
+    warasWishTargetArtisan?.let { celebrant ->
+        val dialogAdminName = remember(userProfile, usersById, celebrant.id) {
+            BirthdayWishEngine.resolveAdminDisplayName(userProfile, usersById, celebrant)
+        }
+        WarasWishDialog(
+            artisan = celebrant,
+            adminName = dialogAdminName,
+            onDismiss = { warasWishTargetArtisan = null }
         )
     }
 
@@ -544,6 +628,17 @@ fun ArtisansScreen(
         )
     }
 
+    deletingProgressEvent?.let { evt ->
+        ConfirmationDialog(
+            title = "Delete Progress Update",
+            message = "Remove progress update of +${evt.qtyCompletedDelta} pcs (${evt.orderCode}) reported on ${formatDate(evt.reportedAtMillis)}?",
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onConfirm = { onDeleteProgress(evt.id); deletingProgressEvent = null },
+            onDismiss = { deletingProgressEvent = null }
+        )
+    }
+
     rejectingCollection?.let { entry ->
         RejectCollectionDialog(
             collection = entry,
@@ -561,17 +656,19 @@ private fun AdminVerificationQueueCard(
     pendingCollections: List<ArtisanPaymentCollection>,
     pendingProgress: List<ArtisanProgressEvent>,
     canVerify: Boolean,
+    canDelete: Boolean = false,
     isSubmitting: Boolean,
     onApprove: (ArtisanPaymentCollection) -> Unit,
     onReject: (ArtisanPaymentCollection) -> Unit,
-    onVerifyProgress: (ArtisanProgressEvent, Boolean) -> Unit
+    onVerifyProgress: (ArtisanProgressEvent, Boolean) -> Unit,
+    onDeleteProgress: (ArtisanProgressEvent) -> Unit = {}
 ) {
     val totalPending = pendingCollections.size + pendingProgress.size
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = WarningAmber.copy(alpha = 0.09f)),
         border = BorderStroke(1.2.dp, WarningAmber.copy(alpha = 0.5f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier.testTag("admin_verification_queue_card")
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -695,8 +792,8 @@ private fun AdminVerificationQueueCard(
                                     )
                                 }
                             }
-                            if (canVerify) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (canVerify) {
                                     IconButton(
                                         enabled = !isSubmitting,
                                         onClick = { onVerifyProgress(evt, true) },
@@ -714,6 +811,17 @@ private fun AdminVerificationQueueCard(
                                             .testTag("verify_progress_dismiss_${evt.id}")
                                     ) {
                                         Icon(Icons.Default.Close, contentDescription = "Dismiss progress", tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                                if (canDelete) {
+                                    IconButton(
+                                        enabled = !isSubmitting,
+                                        onClick = { onDeleteProgress(evt) },
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("delete_progress_${evt.id}")
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Delete progress update", tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
                             }
@@ -770,6 +878,8 @@ private fun RejectCollectionDialog(
 private fun ArtisanGroupHeader(
     title: String,
     count: Int,
+    receivedSum: Double,
+    receivableSum: Double,
     expanded: Boolean,
     isActiveGroup: Boolean,
     onToggle: () -> Unit,
@@ -787,7 +897,7 @@ private fun ArtisanGroupHeader(
             }
         ),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp)
@@ -806,23 +916,35 @@ private fun ArtisanGroupHeader(
                 tint = accent,
                 modifier = Modifier.size(20.dp)
             )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = accent.copy(alpha = 0.16f)
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = accent.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "$count",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 Text(
-                    text = "$count",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    color = accent,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    text = "Received: ${formatInr(receivedSum)} • Receivable: ${formatInr(receivableSum)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = JetBrainsMonoFontFamily
                 )
             }
             Icon(
@@ -851,10 +973,17 @@ private fun ArtisanGroupEmptyNote(text: String) {
     }
 }
 
+@Composable
+private fun readableArtisanAccent(accent: Color): Color {
+    val isLightSurface = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    return if (isLightSurface && accent == WarningAmber) Color(0xFFB45309) else accent
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ArtisanCard(
     artisan: Artisan,
+    toys: List<Toy>,
     usersById: Map<String, com.example.model.UserProfile>,
     financialSummary: ArtisanFinancialSummary,
     collections: List<ArtisanPaymentCollection>,
@@ -870,163 +999,216 @@ private fun ArtisanCard(
     onDelete: () -> Unit,
     onCollectOrder: (AssignmentFinancialStatus) -> Unit,
     onDeleteCollection: (ArtisanPaymentCollection) -> Unit,
+    onDeleteProgress: (ArtisanProgressEvent) -> Unit = {},
     onApproveCollection: (ArtisanPaymentCollection) -> Unit,
     onRejectCollection: (ArtisanPaymentCollection) -> Unit,
     onVerifyProgress: (ArtisanProgressEvent, Boolean) -> Unit,
     onGenerateLinkCode: () -> Unit,
     onRevokeChildLink: () -> Unit,
     onPreviewChildPortal: (() -> Unit)?,
-    onWishBirthday: () -> Unit
+    onWishBirthday: () -> Unit,
+    onWishWaras: () -> Unit
 ) {
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val statusColor = if (artisan.active) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
     val isBirthday = remember(artisan.dobMillis) { BirthdayWishEngine.isBirthdayToday(artisan.dobMillis) }
+    val isWaras = remember(artisan.effectiveWarasMillis) { BirthdayWishEngine.isWarasToday(artisan.effectiveWarasMillis) }
     var expanded by rememberSaveable(artisan.id) { mutableStateOf(false) }
+    val cardShape = RoundedCornerShape(18.dp)
+    val orderCount = financialSummary.perOrder.size
+    val pendingCollectAmount = financialSummary.totalUnpaidToCollect
+    val borderColor = when {
+        isBirthday -> CoralWarm
+        isWaras -> MaterialTheme.colorScheme.primary
+        artisan.active -> SuccessGreen.copy(alpha = 0.75f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.50f)
+    }
 
     Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (artisan.active) {
-                MaterialTheme.colorScheme.surface
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-            }
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        shape = cardShape,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(
-            width = if (isBirthday) 1.5.dp else 1.dp,
-            color = when {
-                isBirthday -> CoralWarm.copy(alpha = 0.6f)
-                artisan.active -> MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
-                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-            }
+            width = 1.5.dp,
+            color = borderColor
         ),
         modifier = Modifier
             .fillMaxWidth()
+            .shadow(
+                elevation = if (artisan.active) 5.dp else 2.dp,
+                shape = cardShape,
+                clip = false,
+                ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                spotColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f)
+            )
             .testTag("artisan_card_${artisan.id}")
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Column(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Top Utility Bar: Status / Sync Chips + Action Icons
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .background(
+                        if (artisan.active) {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        }
+                    )
+                    .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = statusColor.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
+                        shadowElevation = 0.dp,
+                        modifier = Modifier.testTag("artisan_status_badge_${artisan.id}")
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = statusColor.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
-                            modifier = Modifier.testTag("artisan_status_badge_${artisan.id}")
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(statusColor)
+                            )
                             Text(
                                 text = if (artisan.active) "Active" else "Inactive",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = statusColor,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                color = statusColor
                             )
-                        }
-                        if (isBirthday) {
-                            Surface(
-                                onClick = onWishBirthday,
-                                shape = RoundedCornerShape(999.dp),
-                                color = CoralWarm.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, CoralWarm.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("wish_artisan_badge_${artisan.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Cake,
-                                        contentDescription = "Wish Happy Birthday to ${artisan.artisanName}",
-                                        tint = CoralWarm,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "Birthday • Wish",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = CoralWarm
-                                    )
-                                }
-                            }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { expanded = !expanded },
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("toggle_artisan_${artisan.id}")
+
+                    if (linkedSession != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            shadowElevation = 0.dp
                         ) {
-                            Icon(
-                                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = if (expanded) "Collapse ${artisan.artisanName}" else "Expand ${artisan.artisanName}",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        if (canEdit) {
-                            IconButton(
-                                onClick = onEdit,
-                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = "Edit ${artisan.artisanName}", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        if (canDelete) {
-                            IconButton(
-                                onClick = onDelete,
-                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "Delete ${artisan.artisanName}",
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
+                                    imageVector = Icons.Default.PhoneAndroid,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "App Linked",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
                     }
                 }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (canEdit) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Edit ${artisan.artisanName}",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (canDelete) {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete ${artisan.artisanName}",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { expanded = !expanded },
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("toggle_artisan_${artisan.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (expanded) "Collapse ${artisan.artisanName}" else "Expand ${artisan.artisanName}",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+
+            // Primary Profile & Financial Balance Header (clickable to expand/collapse)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(modifier = Modifier.padding(start = 12.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (artisan.active) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        border = BorderStroke(
+                            width = 1.5.dp,
+                            color = if (artisan.active) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+                            }
+                        ),
+                        shadowElevation = 0.dp,
+                        modifier = Modifier.size(48.dp)
+                    ) {
                         if (!artisan.photoUri.isNullOrBlank()) {
                             AsyncImage(
-                                model = artisan.photoUri,
+                                model = rememberSyncedPhotoModel(artisan.photoUri),
                                 contentDescription = artisan.artisanName,
                                 modifier = Modifier
-                                    .size(46.dp)
+                                    .fillMaxSize()
                                     .clip(CircleShape),
                                 contentScale = ContentScale.Crop
                             )
                         } else {
                             Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (artisan.active) MaterialTheme.colorScheme.primaryContainer
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    ),
+                                modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -1042,137 +1224,302 @@ private fun ArtisanCard(
                             }
                         }
                     }
+
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
                             text = artisan.artisanName,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 18.sp,
-                                lineHeight = 23.sp
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 17.sp,
+                                lineHeight = 22.sp
                             ),
                             fontWeight = FontWeight.Bold,
-                            softWrap = true,
-                            maxLines = 4,
+                            color = if (artisan.active) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                            },
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("artisan_name_text_${artisan.id}")
+                            modifier = Modifier.testTag("artisan_name_text_${artisan.id}")
                         )
-                        Text(
-                            text = "${artisan.mobileNo} • ${financialSummary.perOrder.size} orders • Bal: ${formatInr(financialSummary.totalUnpaidToCollect)}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            fontFamily = JetBrainsMonoFontFamily,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        FlowRow(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Phone,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = artisan.mobileNo,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val digits = remember(artisan.mobileNo) { artisan.mobileNo.filter(Char::isDigit) }
+                            if (digits.isNotEmpty()) {
+                                Surface(
+                                    onClick = {
+                                        val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits"))
+                                        runCatching { context.startActivity(dialIntent) }
+                                    },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .testTag("call_artisan_${artisan.id}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Call,
+                                            contentDescription = "Call ${artisan.artisanName}",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = {
+                                        val waDigits = if (digits.length == 10) "91$digits" else digits
+                                        val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waDigits"))
+                                        runCatching { context.startActivity(waIntent) }
+                                    },
+                                    shape = CircleShape,
+                                    color = Color(0xFF25D366).copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, Color(0xFF25D366).copy(alpha = 0.50f)),
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .testTag("whatsapp_artisan_${artisan.id}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Chat,
+                                            contentDescription = "WhatsApp ${artisan.artisanName}",
+                                            tint = Color(0xFF128C7E),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "•",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "$orderCount ${if (orderCount == 1) "order" else "orders"}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    // Right-side scannable balance pill
+                    val balanceAccent = if (pendingCollectAmount > 0.0) CoralWarm else SuccessGreen
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (orderCount == 0) {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        } else {
+                            balanceAccent.copy(alpha = 0.11f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (orderCount == 0) {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                            } else {
+                                balanceAccent.copy(alpha = 0.30f)
+                            }
+                        ),
+                        shadowElevation = 0.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    orderCount == 0 -> "No Orders"
+                                    pendingCollectAmount > 0.0 -> "To Collect"
+                                    else -> "Settled"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (orderCount == 0) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    balanceAccent
+                                },
+                                maxLines = 1
+                            )
+                            if (orderCount > 0) {
+                                Text(
+                                    text = formatInr(pendingCollectAmount),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = balanceAccent,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Celebration Quick-Wish Strip (only shown on Birthday / Waras day)
+                if (isBirthday || isWaras) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isBirthday) {
+                            Surface(
+                                onClick = onWishBirthday,
+                                shape = RoundedCornerShape(12.dp),
+                                color = CoralWarm.copy(alpha = 0.13f),
+                                border = BorderStroke(1.dp, CoralWarm.copy(alpha = 0.40f)),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("wish_artisan_badge_${artisan.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Cake,
+                                        contentDescription = "Wish Happy Birthday to ${artisan.artisanName}",
+                                        tint = CoralWarm,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Birthday • Wish",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CoralWarm
+                                    )
+                                }
+                            }
+                        }
+                        if (isWaras) {
+                            val warasAccent = MaterialTheme.colorScheme.primary
+                            Surface(
+                                onClick = onWishWaras,
+                                shape = RoundedCornerShape(12.dp),
+                                color = warasAccent.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, warasAccent.copy(alpha = 0.38f)),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("wish_waras_artisan_badge_${artisan.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Celebration,
+                                        contentDescription = "Wish Waras Mubarak to ${artisan.artisanName}",
+                                        tint = warasAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Waras • Wish",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = warasAccent
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
 
+            // Expanded Details Section
             AnimatedVisibility(visible = expanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
 
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    // 1. Identity & Key Dates Card
+                    ArtisanSectionCard(
+                        icon = Icons.Default.Badge,
+                        title = "Identity & Important Dates",
+                        accent = MaterialTheme.colorScheme.primary
+                    ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                Icons.Default.Phone,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary
+                            ArtisanKeyValueBlock(
+                                label = "ITS Number",
+                                value = artisan.itsNo,
+                                monospace = true,
+                                modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                artisan.mobileNo,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = JetBrainsMonoFontFamily
+                            ArtisanKeyValueBlock(
+                                label = "PAN Number",
+                                value = artisan.panNo,
+                                monospace = true,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        Text(
-                            text = "ITS: ${artisan.itsNo}  •  PAN: ${artisan.panNo}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+
                         if (artisan.aadharNumber.isNotBlank()) {
-                            Text(
-                                text = "Aadhar: ${artisan.aadharNumber}",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag("artisan_aadhar_text_${artisan.id}")
+                            ArtisanKeyValueRow(
+                                label = "Aadhar",
+                                value = artisan.aadharNumber,
+                                monospace = true,
+                                valueModifier = Modifier.testTag("artisan_aadhar_text_${artisan.id}")
                             )
                         }
+
                         if (artisan.dobMillis != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Cake,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = if (isBirthday) CoralWarm else MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "DOB: ${formatDobDate(artisan.dobMillis)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    color = if (isBirthday) CoralWarm else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = if (isBirthday) FontWeight.SemiBold else FontWeight.Normal,
-                                    modifier = Modifier.testTag("artisan_dob_text_${artisan.id}")
-                                )
-                            }
+                            ArtisanKeyValueRow(
+                                label = "Date of Birth",
+                                value = formatDobDate(artisan.dobMillis),
+                                monospace = true,
+                                valueColor = if (isBirthday) CoralWarm else MaterialTheme.colorScheme.onSurface,
+                                boldValue = isBirthday,
+                                valueModifier = Modifier.testTag("artisan_dob_text_${artisan.id}")
+                            )
                         }
+
                         val warasMillis = artisan.effectiveWarasMillis
                         if (warasMillis != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CalendarMonth,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "Waras Date: ${MisriCalendarEngine.formatMisriDate(warasMillis)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.testTag("artisan_waras_text_${artisan.id}")
-                                )
-                            }
+                            ArtisanKeyValueRow(
+                                label = "Waras Date",
+                                value = MisriCalendarEngine.formatMisriDate(warasMillis),
+                                monospace = true,
+                                valueColor = if (isWaras) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                boldValue = isWaras,
+                                valueModifier = Modifier.testTag("artisan_waras_text_${artisan.id}")
+                            )
                         }
-                        if (isBirthday) {
-                            FilledTonalButton(
-                                onClick = onWishBirthday,
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("wish_artisan_button_${artisan.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Cake,
-                                    contentDescription = null,
-                                    tint = CoralWarm,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Wish Happy Birthday",
-                                    color = CoralWarm,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
+
                         formatRecordedByLabel(
-                            artisan.recordedByName, artisan.recordedByRole, artisan.recordedByUid, artisan.userId, usersById
+                            artisan.recordedByName,
+                            artisan.recordedByRole,
+                            artisan.recordedByUid,
+                            artisan.userId,
+                            usersById
                         )?.let { recordedBy ->
                             Text(
                                 text = recordedBy,
@@ -1180,26 +1527,83 @@ private fun ArtisanCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+
+                        if (isBirthday || isWaras) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isBirthday) {
+                                    FilledTonalButton(
+                                        onClick = onWishBirthday,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("wish_artisan_button_${artisan.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Cake,
+                                            contentDescription = null,
+                                            tint = CoralWarm,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Wish Happy Birthday",
+                                            color = CoralWarm,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                if (isWaras) {
+                                    val warasAccent = MaterialTheme.colorScheme.primary
+                                    FilledTonalButton(
+                                        onClick = onWishWaras,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("wish_waras_artisan_button_${artisan.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Celebration,
+                                            contentDescription = null,
+                                            tint = warasAccent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Wish Waras Mubarak",
+                                            color = warasAccent,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
+                    // 2. Availability Toggle Card (Admin/SuperAdmin)
                     if (canEdit) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = statusColor.copy(alpha = 0.08f),
                             border = BorderStroke(1.dp, statusColor.copy(alpha = 0.28f)),
+                            shadowElevation = 0.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
                                     Text(
                                         text = if (artisan.active) "Status: Active" else "Status: Inactive",
                                         style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = statusColor
                                     )
                                     Text(
@@ -1222,163 +1626,1105 @@ private fun ArtisanCard(
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    // 3. Bank & Backup Contact Card
+                    ArtisanSectionCard(
+                        icon = Icons.Default.AccountBalance,
+                        title = "Bank & Backup Contact",
+                        accent = MaterialTheme.colorScheme.secondary
+                    ) {
+                        ArtisanKeyValueRow(
+                            label = "Bank",
+                            value = "${artisan.bankName} (${artisan.branch})"
+                        )
+                        ArtisanKeyValueRow(
+                            label = "Account",
+                            value = "${artisan.accountNo} • ${artisan.accountHolderName}",
+                            monospace = true
+                        )
+                        ArtisanKeyValueRow(
+                            label = "IFSC Code",
+                            value = artisan.ifscCode,
+                            monospace = true
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                        ArtisanKeyValueRow(
+                            label = "Backup Contact",
+                            value = "${artisan.backupContactName} (${artisan.backupContactNumber})"
+                        )
+                    }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Icon(
-                    Icons.Default.AccountBalance,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.secondary
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${artisan.bankName} (${artisan.branch}) • IFSC: ${artisan.ifscCode}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        text = "A/C: ${artisan.accountNo} (${artisan.accountHolderName})",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Backup: ${artisan.backupContactName} (${artisan.backupContactNumber})",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            // Artisan-Total Financial Summary
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-            Text(
-                text = "Order Material Cost & Payment Summary",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                FinancialMetricCapsule(
-                    label = "Material Cost",
-                    value = formatInr(financialSummary.totalAssignedMaterialCost),
-                    accent = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f)
-                )
-                FinancialMetricCapsule(
-                    label = "Paid",
-                    value = formatInr(financialSummary.totalPaid),
-                    accent = SuccessGreen,
-                    modifier = Modifier.weight(1f)
-                )
-                FinancialMetricCapsule(
-                    label = "To Collect",
-                    value = formatInr(financialSummary.totalUnpaidToCollect),
-                    accent = if (financialSummary.totalUnpaidToCollect > 0.0) CoralWarm else SuccessGreen,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            if (financialSummary.totalPendingVerification > 0.0) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = WarningAmber.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Pending Admin Verification: ${formatInr(financialSummary.totalPendingVerification)} (not yet counted in Paid)",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = WarningAmber,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            if (financialSummary.perOrder.isEmpty()) {
-                Text(
-                    text = "No production orders assigned yet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    financialSummary.perOrder.forEach { item ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                            modifier = Modifier.fillMaxWidth()
+                    // 4. Financial Summary & Assigned Orders
+                    ArtisanSectionCard(
+                        icon = Icons.Default.Payments,
+                        title = "Material Cost & Orders ($orderCount)",
+                        accent = MaterialTheme.colorScheme.primary
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            FinancialMetricCapsule(
+                                label = "Material Cost",
+                                value = formatInr(financialSummary.totalAssignedMaterialCost),
+                                accent = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FinancialMetricCapsule(
+                                label = "Paid",
+                                value = formatInr(financialSummary.totalPaid),
+                                accent = SuccessGreen,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FinancialMetricCapsule(
+                                label = "To Collect",
+                                value = formatInr(financialSummary.totalUnpaidToCollect),
+                                accent = if (financialSummary.totalUnpaidToCollect > 0.0) CoralWarm else SuccessGreen,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (financialSummary.totalPendingVerification > 0.0) {
+                            val readableAmber = readableArtisanAccent(WarningAmber)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = WarningAmber.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.35f)),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = "${item.assignment.orderCode} • ${item.assignment.toyName}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                    Icon(
+                                        imageVector = Icons.Default.Schedule,
+                                        contentDescription = null,
+                                        tint = readableAmber,
+                                        modifier = Modifier.size(16.dp)
                                     )
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer
-                                    ) {
-                                        Text(
-                                            text = "Mat: ${formatInr(item.assignedMaterialCost)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
+                                    Text(
+                                        text = "Pending Admin Verification: ${formatInr(financialSummary.totalPendingVerification)} (not yet counted in Paid)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        color = readableAmber
+                                    )
+                                }
+                            }
+                        }
+
+                        if (financialSummary.perOrder.isEmpty()) {
+                            Text(
+                                text = "No production orders assigned yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            val orderProgressPairs = remember(financialSummary.perOrder, progressEvents) {
+                                financialSummary.perOrder.map { statusItem ->
+                                    statusItem to Validators.computeAssignmentProductionProgress(statusItem.assignment, progressEvents)
+                                }
+                            }
+                            val (activeOrderPairs, completedOrderPairs) = remember(orderProgressPairs) {
+                                orderProgressPairs.partition { it.second.pendingPiecesQty > 0L }
+                            }
+                            var showAllActiveOrders by rememberSaveable(artisan.id) { mutableStateOf(false) }
+                            var completedOrdersExpanded by rememberSaveable(artisan.id) { mutableStateOf(false) }
+                            val displayedActiveOrders = if (showAllActiveOrders) activeOrderPairs else activeOrderPairs.take(3)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (activeOrderPairs.isEmpty()) {
+                                    Text(
+                                        text = "All assigned orders are completed (0 pending pieces).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SuccessGreen
+                                    )
+                                } else {
+                                    displayedActiveOrders.forEach { (item, productionProgress) ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                            shadowElevation = 0.dp,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    val matchingToy = remember(item.assignment.toyId, item.assignment.toyName, toys) {
+                                                        toys.firstOrNull { it.id == item.assignment.toyId && !it.photoUri.isNullOrBlank() }
+                                                            ?: toys.firstOrNull {
+                                                                it.toyName.trim().equals(item.assignment.toyName.trim(), ignoreCase = true) &&
+                                                                    !it.photoUri.isNullOrBlank()
+                                                            }
+                                                            ?: toys.firstOrNull { it.id == item.assignment.toyId }
+                                                    }
+                                                    val orderToyPhoto = rememberSyncedPhotoModel(
+                                                        matchingToy?.photoUri,
+                                                        R.drawable.img_toy_placeholder
+                                                    )
+                                                    val orderToyPlaceholder = painterResource(R.drawable.img_toy_placeholder)
+                                                    AsyncImage(
+                                                        model = orderToyPhoto,
+                                                        contentDescription = item.assignment.toyName,
+                                                        placeholder = orderToyPlaceholder,
+                                                        error = orderToyPlaceholder,
+                                                        modifier = Modifier
+                                                            .size(40.dp)
+                                                            .clip(RoundedCornerShape(9.dp))
+                                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                            .border(
+                                                                1.dp,
+                                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+                                                                RoundedCornerShape(9.dp)
+                                                            ),
+                                                        contentScale = ContentScale.Crop
+                                                    )
+                                                    Text(
+                                                        text = "${item.assignment.orderCode} • ${item.assignment.toyName}",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                                        shadowElevation = 0.dp
+                                                    ) {
+                                                        Text(
+                                                            text = "Mat: ${formatInr(item.assignedMaterialCost)}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontFamily = JetBrainsMonoFontFamily,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                }
+
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                                    shadowElevation = 0.dp,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                        ) {
+                                                            ArtisanKeyValueBlock(
+                                                                label = "Qty Assigned",
+                                                                value = "${item.assignment.qtyAssigned} pcs",
+                                                                monospace = true,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                            ArtisanKeyValueBlock(
+                                                                label = "Pending Pieces",
+                                                                value = "${productionProgress.pendingPiecesQty} pcs",
+                                                                monospace = true,
+                                                                valueColor = if (productionProgress.pendingPiecesQty == 0L) SuccessGreen else MaterialTheme.colorScheme.onSurface,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                        }
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                        ) {
+                                                            ArtisanKeyValueBlock(
+                                                                label = "Paid Amount",
+                                                                value = formatInr(item.amountPaid),
+                                                                monospace = true,
+                                                                valueColor = SuccessGreen,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                            ArtisanKeyValueBlock(
+                                                                label = "To Collect",
+                                                                value = formatInr(item.unpaidBalance),
+                                                                monospace = true,
+                                                                valueColor = if (item.unpaidBalance > 0.0) CoralWarm else SuccessGreen,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+
+                                                if (canCollect) {
+                                                    FilledTonalButton(
+                                                        onClick = { onCollectOrder(item) },
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                            .testTag("collect_amount_${item.assignment.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.CurrencyRupee,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Collect Amount")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (activeOrderPairs.size > 3) {
+                                        TextButton(
+                                            onClick = { showAllActiveOrders = !showAllActiveOrders },
+                                            modifier = Modifier
+                                                .align(Alignment.CenterHorizontally)
+                                                .defaultMinSize(minHeight = 44.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (showAllActiveOrders) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (showAllActiveOrders) "Show Less" else "Show More (${activeOrderPairs.size - 3} more)")
+                                        }
                                     }
                                 }
 
+                                if (completedOrderPairs.isNotEmpty()) {
+                                    Card(
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                        border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.45f)),
+                                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { completedOrdersExpanded = !completedOrdersExpanded }
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = SuccessGreen.copy(alpha = 0.14f)
+                                                    ) {
+                                                        Text(
+                                                            text = "Orders Completed",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = SuccessGreen,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = "${completedOrderPairs.size} orders",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Icon(
+                                                    imageVector = if (completedOrdersExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                    contentDescription = if (completedOrdersExpanded) "Collapse completed orders" else "Expand completed orders",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            AnimatedVisibility(visible = completedOrdersExpanded) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                                                    completedOrderPairs.forEach { (item, _) ->
+                                                        Surface(
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                                            border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f)),
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) {
+                                                            Column(
+                                                                modifier = Modifier.padding(10.dp),
+                                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                            ) {
+                                                                Row(
+                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                                    verticalAlignment = Alignment.CenterVertically
+                                                                ) {
+                                                                    Text(
+                                                                        text = "${item.assignment.orderCode} • ${item.assignment.toyName}",
+                                                                        style = MaterialTheme.typography.labelLarge,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        modifier = Modifier.weight(1f),
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                    Text(
+                                                                        text = "${item.assignment.qtyAssigned} pcs",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        fontFamily = JetBrainsMonoFontFamily,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = SuccessGreen
+                                                                    )
+                                                                }
+                                                                Row(
+                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                                ) {
+                                                                    Text(
+                                                                        text = "Paid: ${formatInr(item.amountPaid)}",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = SuccessGreen
+                                                                    )
+                                                                    Text(
+                                                                        text = "To Collect: ${formatInr(item.unpaidBalance)}",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = if (item.unpaidBalance > 0.0) CoralWarm else SuccessGreen
+                                                                    )
+                                                                }
+                                                                if (canCollect && item.unpaidBalance > 0.0) {
+                                                                    TextButton(
+                                                                        onClick = { onCollectOrder(item) },
+                                                                        modifier = Modifier.align(Alignment.End)
+                                                                    ) {
+                                                                        Text("Collect Remaining")
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 5. Collections & Verification
+                    val activeAssignmentIds = remember(financialSummary.perOrder, progressEvents) {
+                        financialSummary.perOrder
+                            .filter { Validators.computeAssignmentProductionProgress(it.assignment, progressEvents).pendingPiecesQty > 0L }
+                            .map { it.assignment.id }
+                            .toSet()
+                    }
+                    if (collections.isNotEmpty()) {
+                        val (activeCollections, completedCollections) = remember(collections, activeAssignmentIds) {
+                            collections.partition { col ->
+                                col.assignmentId in activeAssignmentIds ||
+                                    col.verificationStatusEnum == CollectionVerificationStatus.PENDING_VERIFICATION
+                            }
+                        }
+                        var showAllCollections by rememberSaveable(artisan.id) { mutableStateOf(false) }
+                        var completedCollectionsExpanded by rememberSaveable(artisan.id) { mutableStateOf(false) }
+                        val displayedCollections = if (showAllCollections) activeCollections else activeCollections.take(3)
+                        ArtisanSectionCard(
+                            icon = Icons.Default.History,
+                            title = "Collections & Verification (${collections.size})",
+                            accent = MaterialTheme.colorScheme.secondary,
+                            compact = true
+                        ) {
+                            if (activeCollections.isEmpty()) {
+                                Text(
+                                    text = "No collections for active orders (> 0).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                displayedCollections.forEach { col ->
+                                val statusEnum = col.verificationStatusEnum
+                                val rawStatusColor = when (statusEnum) {
+                                    CollectionVerificationStatus.VERIFIED -> SuccessGreen
+                                    CollectionVerificationStatus.PENDING_VERIFICATION -> WarningAmber
+                                    CollectionVerificationStatus.REJECTED -> MaterialTheme.colorScheme.error
+                                }
+                                val colStatusColor = readableArtisanAccent(rawStatusColor)
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.2.dp, colStatusColor.copy(alpha = 0.45f)),
+                                    shadowElevation = 0.dp,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        ArtisanOrderSummaryRow(label = "Qty Assigned", value = "${item.assignment.qtyAssigned} pcs")
-                                        ArtisanOrderSummaryRow(label = "Pending Balance", value = "${item.assignment.pendingBalanceQty} pcs")
-                                        ArtisanOrderSummaryRow(label = "Paid Amount", value = formatInr(item.amountPaid))
-                                        ArtisanOrderSummaryRow(label = "To Collect (Unpaid)", value = formatInr(item.unpaidBalance))
-                                    }
-                                }
-
-                                if (canCollect) {
-                                    FilledTonalButton(
-                                        onClick = { onCollectOrder(item) },
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag("collect_amount_${item.assignment.id}")
+                                            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = col.orderCode,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = formatInr(col.amount),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colStatusColor,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            Text(
+                                                text = "${col.paymentModeEnum.label} • ${formatDate(col.collectionDateMillis)}" +
+                                                    (if (col.remarks.isNotBlank()) " — ${col.remarks}" else ""),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (canVerify && statusEnum == CollectionVerificationStatus.PENDING_VERIFICATION) {
+                                                IconButton(
+                                                    enabled = !isSubmitting,
+                                                    onClick = { onApproveCollection(col) },
+                                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.CheckCircle,
+                                                        contentDescription = "Verify",
+                                                        tint = SuccessGreen,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    enabled = !isSubmitting,
+                                                    onClick = { onRejectCollection(col) },
+                                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Cancel,
+                                                        contentDescription = "Reject",
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                val (statusIcon, statusTint) = when (statusEnum) {
+                                                    CollectionVerificationStatus.VERIFIED -> Icons.Default.CheckCircle to SuccessGreen
+                                                    CollectionVerificationStatus.PENDING_VERIFICATION -> Icons.Default.Schedule to colStatusColor
+                                                    CollectionVerificationStatus.REJECTED -> Icons.Default.Cancel to MaterialTheme.colorScheme.error
+                                                }
+                                                Box(
+                                                    modifier = Modifier.size(36.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = statusIcon,
+                                                        contentDescription = statusEnum.label,
+                                                        tint = statusTint,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (canDelete) {
+                                                IconButton(
+                                                    onClick = { onDeleteCollection(col) },
+                                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Delete,
+                                                        contentDescription = "Delete collection ${col.orderCode}",
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                }
+                                if (activeCollections.size > 3) {
+                                    TextButton(
+                                        onClick = { showAllCollections = !showAllCollections },
+                                        modifier = Modifier
+                                            .align(Alignment.CenterHorizontally)
+                                            .defaultMinSize(minHeight = 44.dp)
                                     ) {
                                         Icon(
-                                            Icons.Default.CurrencyRupee,
+                                            imageVector = if (showAllCollections) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Collect Amount")
+                                        Text(if (showAllCollections) "Show Less" else "Show More (${activeCollections.size - 3} more)")
+                                    }
+                                }
+                            }
+                            if (completedCollections.isNotEmpty()) {
+                                Card(
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f)),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { completedCollectionsExpanded = !completedCollectionsExpanded }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = SuccessGreen.copy(alpha = 0.14f)
+                                                ) {
+                                                    Text(
+                                                        text = "Orders Completed",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = SuccessGreen,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "${completedCollections.size} entries",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = if (completedCollectionsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                contentDescription = if (completedCollectionsExpanded) "Collapse completed collections" else "Expand completed collections",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        AnimatedVisibility(visible = completedCollectionsExpanded) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                completedCollections.forEach { col ->
+                                                    val statusEnum = col.verificationStatusEnum
+                                                    val colStatusColor = readableArtisanAccent(
+                                                        when (statusEnum) {
+                                                            CollectionVerificationStatus.VERIFIED -> SuccessGreen
+                                                            CollectionVerificationStatus.PENDING_VERIFICATION -> WarningAmber
+                                                            CollectionVerificationStatus.REJECTED -> MaterialTheme.colorScheme.error
+                                                        }
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+                                                        border = BorderStroke(1.dp, colStatusColor.copy(alpha = 0.38f)),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Column(
+                                                                modifier = Modifier.weight(1f),
+                                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = col.orderCode,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = formatInr(col.amount),
+                                                                    style = MaterialTheme.typography.titleSmall,
+                                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = colStatusColor,
+                                                                    maxLines = 1,
+                                                                    softWrap = false
+                                                                )
+                                                                Text(
+                                                                    text = "${col.paymentModeEnum.label} • ${formatDate(col.collectionDateMillis)}",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                            if (canDelete) {
+                                                                IconButton(
+                                                                    onClick = { onDeleteCollection(col) },
+                                                                    modifier = Modifier.size(36.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.Delete,
+                                                                        contentDescription = "Delete collection ${col.orderCode}",
+                                                                        tint = MaterialTheme.colorScheme.error,
+                                                                        modifier = Modifier.size(16.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 6. Progress Updates & Verification
+                    if (progressEvents.isNotEmpty()) {
+                        val (activeProgressEvents, completedProgressEvents) = remember(progressEvents, activeAssignmentIds) {
+                            progressEvents.partition { evt ->
+                                evt.assignmentId in activeAssignmentIds ||
+                                    evt.statusEnum == ProgressEventStatus.PENDING_REVIEW
+                            }
+                        }
+                        var showAllProgress by rememberSaveable(artisan.id) { mutableStateOf(false) }
+                        var completedProgressExpanded by rememberSaveable(artisan.id) { mutableStateOf(false) }
+                        val displayedProgressEvents = if (showAllProgress) activeProgressEvents else activeProgressEvents.take(3)
+                        ArtisanSectionCard(
+                            icon = Icons.Default.Update,
+                            title = "Progress Updates & Verification (${progressEvents.size})",
+                            accent = MaterialTheme.colorScheme.primary,
+                            compact = true
+                        ) {
+                            if (activeProgressEvents.isEmpty()) {
+                                Text(
+                                    text = "No progress updates for active orders (> 0).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                displayedProgressEvents.forEach { evt ->
+                                val evtStatus = evt.statusEnum
+                                val rawEvtColor = when (evtStatus) {
+                                    ProgressEventStatus.ACKNOWLEDGED -> SuccessGreen
+                                    ProgressEventStatus.PENDING_REVIEW -> WarningAmber
+                                    ProgressEventStatus.DISMISSED -> MaterialTheme.colorScheme.error
+                                }
+                                val evtColor = readableArtisanAccent(rawEvtColor)
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.2.dp, evtColor.copy(alpha = 0.45f)),
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = evt.orderCode,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "+${evt.qtyCompletedDelta} pcs",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                color = evtColor,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            Text(
+                                                text = "${evt.toyName} • ${formatDate(evt.reportedAtMillis)}" +
+                                                    (if (evt.note.isNotBlank()) " — ${evt.note}" else ""),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (canVerify && evtStatus == ProgressEventStatus.PENDING_REVIEW) {
+                                                IconButton(
+                                                    enabled = !isSubmitting,
+                                                    onClick = { onVerifyProgress(evt, true) },
+                                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.CheckCircle,
+                                                        contentDescription = "Verify progress",
+                                                        tint = SuccessGreen,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    enabled = !isSubmitting,
+                                                    onClick = { onVerifyProgress(evt, false) },
+                                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Cancel,
+                                                        contentDescription = "Dismiss progress",
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                val (evtIcon, evtTint) = when (evtStatus) {
+                                                    ProgressEventStatus.ACKNOWLEDGED -> Icons.Default.CheckCircle to SuccessGreen
+                                                    ProgressEventStatus.PENDING_REVIEW -> Icons.Default.Schedule to evtColor
+                                                    ProgressEventStatus.DISMISSED -> Icons.Default.Cancel to MaterialTheme.colorScheme.error
+                                                }
+                                                Box(
+                                                    modifier = Modifier.size(36.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = evtIcon,
+                                                        contentDescription = evtStatus.label,
+                                                        tint = evtTint,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (canDelete) {
+                                                IconButton(
+                                                    onClick = { onDeleteProgress(evt) },
+                                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Delete,
+                                                        contentDescription = "Delete progress update ${evt.orderCode}",
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                }
+                                if (activeProgressEvents.size > 3) {
+                                    TextButton(
+                                        onClick = { showAllProgress = !showAllProgress },
+                                        modifier = Modifier
+                                            .align(Alignment.CenterHorizontally)
+                                            .defaultMinSize(minHeight = 44.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (showAllProgress) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (showAllProgress) "Show Less" else "Show More (${activeProgressEvents.size - 3} more)")
+                                    }
+                                }
+                            }
+                            if (completedProgressEvents.isNotEmpty()) {
+                                Card(
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f)),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { completedProgressExpanded = !completedProgressExpanded }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = SuccessGreen.copy(alpha = 0.14f)
+                                                ) {
+                                                    Text(
+                                                        text = "Orders Completed",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = SuccessGreen,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "${completedProgressEvents.size} entries",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = if (completedProgressExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                contentDescription = if (completedProgressExpanded) "Collapse completed progress updates" else "Expand completed progress updates",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        AnimatedVisibility(visible = completedProgressExpanded) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                completedProgressEvents.forEach { evt ->
+                                                    val evtStatus = evt.statusEnum
+                                                    val evtColor = readableArtisanAccent(
+                                                        when (evtStatus) {
+                                                            ProgressEventStatus.ACKNOWLEDGED -> SuccessGreen
+                                                            ProgressEventStatus.PENDING_REVIEW -> WarningAmber
+                                                            ProgressEventStatus.DISMISSED -> MaterialTheme.colorScheme.error
+                                                        }
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+                                                        border = BorderStroke(1.dp, evtColor.copy(alpha = 0.38f)),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Column(
+                                                                modifier = Modifier.weight(1f),
+                                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = evt.orderCode,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = "+${evt.qtyCompletedDelta} pcs",
+                                                                    style = MaterialTheme.typography.titleSmall,
+                                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = evtColor,
+                                                                    maxLines = 1,
+                                                                    softWrap = false
+                                                                )
+                                                                Text(
+                                                                    text = "${evt.toyName} • ${formatDate(evt.reportedAtMillis)}",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                            if (canDelete) {
+                                                                IconButton(
+                                                                    onClick = { onDeleteProgress(evt) },
+                                                                    modifier = Modifier.size(36.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.Delete,
+                                                                        contentDescription = "Delete progress update ${evt.orderCode}",
+                                                                        tint = MaterialTheme.colorScheme.error,
+                                                                        modifier = Modifier.size(16.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 7. Child Device Sync & Pairing Controls
+                    val childAccent = when {
+                        linkedSession != null -> SuccessGreen
+                        artisan.activeLinkCode.isNotBlank() -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    ArtisanSectionCard(
+                        icon = Icons.Default.PhoneAndroid,
+                        title = "Child App Access & Sync",
+                        accent = childAccent,
+                        trailingBadge = when {
+                            linkedSession != null -> "Linked"
+                            artisan.activeLinkCode.isNotBlank() -> "Code Ready"
+                            else -> "Not Linked"
+                        }
+                    ) {
+                        if (linkedSession != null) {
+                            ArtisanKeyValueRow(
+                                label = "Linked Account",
+                                value = linkedSession.childEmail.ifBlank { "Device active" },
+                                valueColor = SuccessGreen,
+                                boldValue = true
+                            )
+                        }
+                        if (artisan.activeLinkCode.isNotBlank()) {
+                            ArtisanKeyValueRow(
+                                label = "Active Link Code",
+                                value = artisan.activeLinkCode,
+                                monospace = true,
+                                valueColor = MaterialTheme.colorScheme.primary,
+                                boldValue = true
+                            )
+                        }
+                        if (artisan.artisanEmail.isNotBlank()) {
+                            ArtisanKeyValueRow(
+                                label = "Registered Email",
+                                value = artisan.artisanEmail
+                            )
+                        }
+                        if (linkedSession == null && artisan.activeLinkCode.isBlank() && artisan.artisanEmail.isBlank()) {
+                            Text(
+                                text = "Generate a pairing code to link this artisan's device to the Child Portal.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        val syncButtons = buildList<@Composable (Modifier) -> Unit> {
+                            if (artisan.activeLinkCode.isNotBlank()) {
+                                add { btnMod ->
+                                    OutlinedButton(
+                                        onClick = { clipboard.setText(AnnotatedString(artisan.activeLinkCode)) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = btnMod.defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy link code", modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Copy Code", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                            if (onPreviewChildPortal != null) {
+                                add { btnMod ->
+                                    OutlinedButton(
+                                        onClick = onPreviewChildPortal,
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = btnMod.defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Icon(Icons.Default.Visibility, contentDescription = "Preview Child view", modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Preview", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                            if (canEdit) {
+                                add { btnMod ->
+                                    FilledTonalButton(
+                                        enabled = !isSubmitting,
+                                        onClick = onGenerateLinkCode,
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = btnMod.defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = if (artisan.activeLinkCode.isBlank()) "Generate Code" else "Rotate Code",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (artisan.activeLinkCode.isNotBlank() || linkedSession != null) {
+                                    add { btnMod ->
+                                        OutlinedButton(
+                                            enabled = !isSubmitting,
+                                            onClick = onRevokeChildLink,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                            modifier = btnMod.defaultMinSize(minHeight = 48.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.LinkOff,
+                                                contentDescription = "Revoke Child link",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "Revoke",
+                                                color = MaterialTheme.colorScheme.error,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (syncButtons.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                syncButtons.chunked(2).forEach { rowButtons ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        rowButtons.forEach { renderButton ->
+                                            renderButton(Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
@@ -1386,136 +2732,32 @@ private fun ArtisanCard(
                     }
                 }
             }
+        }
+    }
+}
 
-            if (collections.isNotEmpty()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                Text(
-                    text = "Collections & Verification (${collections.size})",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                collections.take(4).forEach { col ->
-                    val statusEnum = col.verificationStatusEnum
-                    val statusColor = when (statusEnum) {
-                        CollectionVerificationStatus.VERIFIED -> SuccessGreen
-                        CollectionVerificationStatus.PENDING_VERIFICATION -> WarningAmber
-                        CollectionVerificationStatus.REJECTED -> MaterialTheme.colorScheme.error
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${col.orderCode} • ${formatInr(col.amount)} (${col.paymentModeEnum.label})",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                color = statusColor
-                            )
-                            Text(
-                                text = "${statusEnum.label} • ${formatDate(col.collectionDateMillis)}" +
-                                    (if (col.remarks.isNotBlank()) " — ${col.remarks}" else ""),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (canVerify && statusEnum == CollectionVerificationStatus.PENDING_VERIFICATION) {
-                                IconButton(
-                                    enabled = !isSubmitting,
-                                    onClick = { onApproveCollection(col) },
-                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                ) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = "Verify", tint = SuccessGreen, modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(
-                                    enabled = !isSubmitting,
-                                    onClick = { onRejectCollection(col) },
-                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                ) {
-                                    Icon(Icons.Default.Close, contentDescription = "Reject", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            if (canDelete) {
-                                IconButton(
-                                    onClick = { onDeleteCollection(col) },
-                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = "Delete collection ${col.orderCode}",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (progressEvents.isNotEmpty()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                Text(
-                    text = "Progress Updates & Verification (${progressEvents.size})",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                progressEvents.take(4).forEach { evt ->
-                    val evtStatus = evt.statusEnum
-                    val evtColor = when (evtStatus) {
-                        ProgressEventStatus.ACKNOWLEDGED -> SuccessGreen
-                        ProgressEventStatus.PENDING_REVIEW -> WarningAmber
-                        ProgressEventStatus.DISMISSED -> MaterialTheme.colorScheme.error
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${evt.orderCode} • +${evt.qtyCompletedDelta} pcs ready (${evt.toyName})",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                color = evtColor
-                            )
-                            Text(
-                                text = "${evtStatus.label} • ${formatDate(evt.reportedAtMillis)}" +
-                                    (if (evt.note.isNotBlank()) " — ${evt.note}" else ""),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (canVerify && evtStatus == ProgressEventStatus.PENDING_REVIEW) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    enabled = !isSubmitting,
-                                    onClick = { onVerifyProgress(evt, true) },
-                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                ) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = "Verify progress", tint = SuccessGreen, modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(
-                                    enabled = !isSubmitting,
-                                    onClick = { onVerifyProgress(evt, false) },
-                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                ) {
-                                    Icon(Icons.Default.Close, contentDescription = "Dismiss progress", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Child Device Sync & Pairing Controls
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+@Composable
+private fun ArtisanSectionCard(
+    icon: ImageVector,
+    title: String,
+    accent: Color,
+    trailingBadge: String? = null,
+    compact: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.45f)),
+        shadowElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 8.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1527,76 +2769,102 @@ private fun ArtisanCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.PhoneAndroid,
+                        imageVector = icon,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = if (linkedSession != null) SuccessGreen else MaterialTheme.colorScheme.primary
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
                     )
-                    Column {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!trailingBadge.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = accent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.30f)),
+                        shadowElevation = 0.dp
+                    ) {
                         Text(
-                            text = when {
-                                linkedSession != null -> "Child Linked (${linkedSession.childEmail.ifBlank { "Device active" }})"
-                                artisan.activeLinkCode.isNotBlank() -> "Link Code: ${artisan.activeLinkCode}"
-                                else -> "Child Device Not Linked"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = if (artisan.activeLinkCode.isNotBlank()) JetBrainsMonoFontFamily else MaterialTheme.typography.labelMedium.fontFamily,
-                            color = if (linkedSession != null) SuccessGreen else MaterialTheme.colorScheme.onSurface
+                            text = trailingBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
-                        if (artisan.artisanEmail.isNotBlank()) {
-                            Text(
-                                text = artisan.artisanEmail,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    if (artisan.activeLinkCode.isNotBlank()) {
-                        IconButton(
-                            onClick = { clipboard.setText(AnnotatedString(artisan.activeLinkCode)) },
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy link code", modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    if (onPreviewChildPortal != null) {
-                        IconButton(
-                            onClick = onPreviewChildPortal,
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        ) {
-                            Icon(Icons.Default.Visibility, contentDescription = "Preview Child view", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    if (canEdit) {
-                        TextButton(
-                            enabled = !isSubmitting,
-                            onClick = onGenerateLinkCode,
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        ) {
-                            Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (artisan.activeLinkCode.isBlank()) "Generate Code" else "Rotate")
-                        }
-                        if (artisan.activeLinkCode.isNotBlank() || linkedSession != null) {
-                            IconButton(
-                                enabled = !isSubmitting,
-                                onClick = onRevokeChildLink,
-                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            ) {
-                                Icon(Icons.Default.LinkOff, contentDescription = "Revoke Child link", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
-                            }
-                        }
                     }
                 }
             }
-                }
-            }
+            content()
         }
+    }
+}
+
+@Composable
+private fun ArtisanKeyValueRow(
+    label: String,
+    value: String,
+    monospace: Boolean = false,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+    boldValue: Boolean = false,
+    valueModifier: Modifier = Modifier
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 12.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = if (monospace) JetBrainsMonoFontFamily else MaterialTheme.typography.bodySmall.fontFamily,
+            fontWeight = if (boldValue) FontWeight.SemiBold else FontWeight.Medium,
+            color = valueColor,
+            textAlign = TextAlign.End,
+            modifier = valueModifier.weight(1f, fill = false)
+        )
+    }
+}
+
+@Composable
+private fun ArtisanKeyValueBlock(
+    label: String,
+    value: String,
+    monospace: Boolean = false,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            fontFamily = if (monospace) JetBrainsMonoFontFamily else MaterialTheme.typography.labelLarge.fontFamily,
+            fontWeight = FontWeight.SemiBold,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1607,16 +2875,17 @@ private fun FinancialMetricCapsule(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
+    val readableAccent = readableArtisanAccent(accent)
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = accent.copy(alpha = 0.1f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
-        shadowElevation = 3.dp
+        shape = RoundedCornerShape(12.dp),
+        color = accent.copy(alpha = 0.09f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+        shadowElevation = 0.dp
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
                 text = label,
@@ -1630,7 +2899,7 @@ private fun FinancialMetricCapsule(
                 style = MaterialTheme.typography.labelLarge,
                 fontFamily = JetBrainsMonoFontFamily,
                 fontWeight = FontWeight.Bold,
-                color = accent,
+                color = readableAccent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -2115,24 +3384,4 @@ private fun ArtisanFormDialog(
     }
 }
 
-@Composable
-private fun ArtisanOrderSummaryRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelLarge,
-            fontFamily = JetBrainsMonoFontFamily,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-    }
-}
+

@@ -2416,13 +2416,14 @@ test("Artisan Birthdays Directory: Admin/Order Manager write PII-free entries; C
   const dispatcherDb = testEnv.authenticatedContext(dispatcherUid, { email: "disp@example.com", email_verified: true }).firestore();
   const outsiderDb = testEnv.authenticatedContext(outsiderUid, { email: "outsider@example.com", email_verified: true }).firestore();
 
-  // Admin can publish PII-free birthday entry
+  // Admin can publish PII-free birthday & waras entry
   await assertSucceeds(
     adminDb.doc(`users/${adminUid}/artisan_birthdays/artisan_other`).set({
       userId: adminUid,
       artisanId: "artisan_other",
       artisanName: "Batul Bharmal",
       dobMillis: 723254400000,
+      warasMillis: 723254400000,
       active: true,
       updatedAt: now,
     })

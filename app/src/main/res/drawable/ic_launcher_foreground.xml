@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_launcher_crochet"
+        android:drawable="@drawable/crochet_app_logo_1796396390606"
         android:gravity="center" />
 </layer-list>

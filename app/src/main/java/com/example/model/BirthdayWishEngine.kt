@@ -30,6 +30,15 @@ data class SalgirahWishMessage(
         get() = "$prefix$celebrantName$suffix"
 }
 
+data class WarasWishMessage(
+    val celebrantName: String,
+    val prefix: String = "Waras Mubarak! ",
+    val suffix: String = " Khuda Ta'ala Syedna Aali Qadar Mufaddal Saifuddin Aaqa (TUS) na saya ma tamne hamesha sehat, afiyat, ane lambi umar ata kare.\nAne HAPPY THREADS nu kaam karvani yaari ane taufiq aape.\n Aamin."
+) {
+    val fullText: String
+        get() = "$prefix$celebrantName$suffix"
+}
+
 object BirthdayWishEngine {
 
     /** 01 Jan 1900 00:00:00.000 UTC */
@@ -127,6 +136,22 @@ object BirthdayWishEngine {
         return dobMonth == todayMonth && dobDay == todayDay
     }
 
+    fun isWarasToday(
+        warasMillis: Long?,
+        todayMillis: Long = System.currentTimeMillis(),
+        todayTimeZone: TimeZone = TimeZone.getDefault()
+    ): Boolean {
+        if (warasMillis == null) return false
+        val warasMisri = MisriCalendarEngine.toMisriDate(warasMillis)
+        val todayUtcMidnight = todayUtcMidnightMillis(todayMillis, todayTimeZone)
+        val todayMisri = MisriCalendarEngine.toMisriDate(todayUtcMidnight)
+
+        if (warasMisri.monthNumber == 12 && warasMisri.day == 30 && !MisriCalendarEngine.isLeapYear(todayMisri.year)) {
+            return todayMisri.monthNumber == 12 && todayMisri.day == 29
+        }
+        return warasMisri.monthNumber == todayMisri.monthNumber && warasMisri.day == todayMisri.day
+    }
+
     fun ageYearsOn(
         dobMillis: Long?,
         referenceMillis: Long = System.currentTimeMillis(),
@@ -163,6 +188,19 @@ object BirthdayWishEngine {
             )
     }
 
+    fun warasArtisansToday(
+        artisans: List<Artisan>,
+        todayMillis: Long = System.currentTimeMillis(),
+        todayTimeZone: TimeZone = TimeZone.getDefault()
+    ): List<Artisan> {
+        return artisans
+            .filter { isWarasToday(it.effectiveWarasMillis, todayMillis, todayTimeZone) }
+            .sortedWith(
+                compareByDescending<Artisan> { it.active }
+                    .thenBy { it.artisanName.lowercase(Locale.US) }
+            )
+    }
+
     fun otherBirthdayArtisansToday(
         artisans: List<Artisan>,
         excludeArtisanId: String? = null,
@@ -173,6 +211,27 @@ object BirthdayWishEngine {
         val cleanExcludeId = excludeArtisanId?.trim()?.takeIf { it.isNotEmpty() }
         val cleanExcludeEmail = excludeEmail?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
         return birthdayArtisansToday(
+            artisans = artisans,
+            todayMillis = todayMillis,
+            todayTimeZone = todayTimeZone
+        ).filter { artisan ->
+            val matchesId = cleanExcludeId != null && artisan.id == cleanExcludeId
+            val matchesEmail = cleanExcludeEmail != null &&
+                artisan.artisanEmail.trim().lowercase(Locale.US) == cleanExcludeEmail
+            !matchesId && !matchesEmail
+        }
+    }
+
+    fun otherWarasArtisansToday(
+        artisans: List<Artisan>,
+        excludeArtisanId: String? = null,
+        excludeEmail: String? = null,
+        todayMillis: Long = System.currentTimeMillis(),
+        todayTimeZone: TimeZone = TimeZone.getDefault()
+    ): List<Artisan> {
+        val cleanExcludeId = excludeArtisanId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanExcludeEmail = excludeEmail?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+        return warasArtisansToday(
             artisans = artisans,
             todayMillis = todayMillis,
             todayTimeZone = todayTimeZone
@@ -201,6 +260,30 @@ object BirthdayWishEngine {
         } else {
             val artisans = teamArtisans ?: return emptyList()
             birthdayArtisansToday(
+                artisans = artisans,
+                todayMillis = todayMillis,
+                todayTimeZone = todayTimeZone
+            )
+        }
+    }
+
+    fun resolveStartupWarasCelebrants(
+        isChildMode: Boolean,
+        childArtisan: Artisan?,
+        teamArtisans: List<Artisan>?,
+        todayMillis: Long = System.currentTimeMillis(),
+        todayTimeZone: TimeZone = TimeZone.getDefault()
+    ): List<Artisan> {
+        return if (isChildMode) {
+            val artisan = childArtisan ?: return emptyList()
+            if (isWarasToday(artisan.effectiveWarasMillis, todayMillis, todayTimeZone)) {
+                listOf(artisan)
+            } else {
+                emptyList()
+            }
+        } else {
+            val artisans = teamArtisans ?: return emptyList()
+            warasArtisansToday(
                 artisans = artisans,
                 todayMillis = todayMillis,
                 todayTimeZone = todayTimeZone
@@ -258,6 +341,11 @@ object BirthdayWishEngine {
         return SalgirahWishMessage(celebrantName = safeName)
     }
 
+    fun buildWarasWish(celebrantName: String): WarasWishMessage {
+        val safeName = celebrantName.trim().ifBlank { "Dear Artisan" }
+        return WarasWishMessage(celebrantName = safeName)
+    }
+
     fun buildBirthdaySlogans(
         celebrantName: String,
         adminName: String
@@ -309,6 +397,57 @@ object BirthdayWishEngine {
         )
     }
 
+    fun buildWarasSlogans(
+        celebrantName: String,
+        adminName: String
+    ): List<BirthdaySlogan> {
+        val safeCelebrant = celebrantName.trim().ifBlank { "Dear Artisan" }
+        val safeAdmin = adminName.trim().ifBlank { "Admin" }
+        val connector = " and by "
+        return listOf(
+            BirthdaySlogan(
+                id = "waras_golden_thread",
+                title = "Golden Thread Blessing",
+                celebrantName = safeCelebrant,
+                adminName = safeAdmin,
+                teamSignature = HAPPY_THREADS_TEAM_SIGNATURE,
+                prefix = "Waras Mubarak, $safeCelebrant! May every stitch of your year ahead bloom with joy, health, and warmth — wished with love by ",
+                connector = connector,
+                suffix = "."
+            ),
+            BirthdaySlogan(
+                id = "waras_crochet_harmony",
+                title = "Handmade Harmony",
+                celebrantName = safeCelebrant,
+                adminName = safeAdmin,
+                teamSignature = HAPPY_THREADS_TEAM_SIGNATURE,
+                prefix = "Wishing a bright and Waras Mubarak to $safeCelebrant! Sent with heartfelt affection by ",
+                connector = connector,
+                suffix = " — thank you for weaving beauty and heart into every loop!"
+            ),
+            BirthdaySlogan(
+                id = "waras_festive_cheer",
+                title = "Yarn & Smiles",
+                celebrantName = safeCelebrant,
+                adminName = safeAdmin,
+                teamSignature = HAPPY_THREADS_TEAM_SIGNATURE,
+                prefix = "Waras Mubarak, $safeCelebrant! Here's to colorful skeins, cheerful mornings, and endless creativity — warm Waras wishes by ",
+                connector = connector,
+                suffix = "!"
+            ),
+            BirthdaySlogan(
+                id = "waras_studio_family",
+                title = "Studio Family Toast",
+                celebrantName = safeCelebrant,
+                adminName = safeAdmin,
+                teamSignature = HAPPY_THREADS_TEAM_SIGNATURE,
+                prefix = "Celebrating $safeCelebrant on your special Waras! Sending joyful Waras Mubarak cheers and blessings by ",
+                connector = connector,
+                suffix = "."
+            )
+        )
+    }
+
     fun buildCombinedCelebrationMessage(
         celebrantNames: List<String>,
         adminName: String
@@ -326,5 +465,24 @@ object BirthdayWishEngine {
         }
         val safeAdmin = adminName.trim().ifBlank { "Admin" }
         return "Happy Birthday, $celebrantsLine! Twice the smiles and handmade magic in our workshop today — wished with warm blessings by $safeAdmin and by $HAPPY_THREADS_TEAM_SIGNATURE!"
+    }
+
+    fun buildCombinedWarasMessage(
+        celebrantNames: List<String>,
+        adminName: String
+    ): String {
+        val celebrants = celebrantNames.mapNotNull { it.trim().takeIf(String::isNotBlank) }.distinct()
+        if (celebrants.size <= 1) {
+            return buildWarasSlogans(
+                celebrantName = celebrants.firstOrNull().orEmpty(),
+                adminName = adminName
+            ).first().message
+        }
+        val celebrantsLine = when (celebrants.size) {
+            2 -> "${celebrants[0]} & ${celebrants[1]}"
+            else -> "${celebrants.dropLast(1).joinToString(", ")} & ${celebrants.last()}"
+        }
+        val safeAdmin = adminName.trim().ifBlank { "Admin" }
+        return "Waras Mubarak, $celebrantsLine! Twice the smiles and handmade magic in our workshop today — wished with warm blessings by $safeAdmin and by $HAPPY_THREADS_TEAM_SIGNATURE!"
     }
 }
