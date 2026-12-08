@@ -1863,6 +1863,7 @@ private fun ArtisanCard(
                                                 if (canCollect) {
                                                     FilledTonalButton(
                                                         onClick = { onCollectOrder(item) },
+                                                        enabled = item.unpaidBalance > 0.0,
                                                         modifier = Modifier
                                                             .fillMaxWidth()
                                                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)

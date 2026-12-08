@@ -307,17 +307,25 @@ fun ConfirmationDialog(
     title: String,
     message: String,
     confirmLabel: String = "Confirm",
+    dismissLabel: String = "Cancel",
     isDestructive: Boolean = false,
+    iconVector: ImageVector = Icons.Default.Warning,
+    iconTint: Color = if (isDestructive) Color.Unspecified else CoralWarm,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val resolvedIconTint = when {
+        iconTint != Color.Unspecified -> iconTint
+        isDestructive -> MaterialTheme.colorScheme.error
+        else -> CoralWarm
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(
-                imageVector = Icons.Default.Warning,
+                imageVector = iconVector,
                 contentDescription = null,
-                tint = if (isDestructive) MaterialTheme.colorScheme.error else CoralWarm
+                tint = resolvedIconTint
             )
         },
         title = { Text(title, style = MaterialTheme.typography.titleLarge) },
@@ -335,7 +343,7 @@ fun ConfirmationDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(dismissLabel)
             }
         }
     )
@@ -1474,13 +1482,18 @@ private fun AppModalDialogSurface(
     }
 }
 
+val LocalShowRecordedBy = compositionLocalOf { true }
+
+@Composable
 fun formatRecordedByLabel(
     recordedByName: String,
     recordedByRole: String,
     recordedByUid: String,
     ownerUid: String,
-    usersById: Map<String, com.example.model.UserProfile>
+    usersById: Map<String, com.example.model.UserProfile>,
+    isVisible: Boolean = LocalShowRecordedBy.current
 ): String? {
+    if (!isVisible) return null
     val profile = usersById[recordedByUid.ifBlank { ownerUid }]
     val name = recordedByName.ifBlank {
         profile?.displayName?.ifBlank { profile.email.substringBefore("@") }
@@ -1597,8 +1610,7 @@ fun CollapsibleSectionCapsule(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 2
                     )
                     if (!subtitle.isNullOrBlank()) {
                         Text(

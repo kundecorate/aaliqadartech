@@ -164,7 +164,8 @@ object Validators {
         val completedQty: Long,
         val verifiedProgressQty: Long,
         val dispatchedQty: Long,
-        val pendingPiecesQty: Long
+        val pendingPiecesQty: Long,
+        val readyToDispatchQty: Long = (verifiedProgressQty - dispatchedQty).coerceAtLeast(0L)
     )
 
     fun computeAssignmentProductionProgress(
@@ -179,11 +180,13 @@ object Validators {
             .sumOf { it.qtyCompletedDelta.coerceAtLeast(0L) }
         val effectiveCompleted = maxOf(dispatched, verifiedReady).coerceIn(0L, assigned)
         val pendingPieces = (assigned - effectiveCompleted).coerceAtLeast(0L)
+        val readyToDispatch = (verifiedReady - dispatched).coerceIn(0L, (assigned - dispatched).coerceAtLeast(0L))
         return AssignmentProductionProgress(
             completedQty = effectiveCompleted,
             verifiedProgressQty = verifiedReady,
             dispatchedQty = dispatched,
-            pendingPiecesQty = pendingPieces
+            pendingPiecesQty = pendingPieces,
+            readyToDispatchQty = readyToDispatch
         )
     }
 

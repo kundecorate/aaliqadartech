@@ -64,6 +64,8 @@ import androidx.compose.material.icons.filled.SettingsBrightness
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -83,6 +85,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -153,6 +156,7 @@ fun SettingsScreen(
     progressEvents: List<ArtisanProgressEvent> = emptyList(),
     themeMode: ThemeMode,
     colorPalette: AppColorPalette,
+    showRecordedBy: Boolean = true,
     scheduleConfig: ArtisanScheduleConfig = ArtisanScheduleConfig(),
     isOnline: Boolean,
     isSubmitting: Boolean,
@@ -175,6 +179,7 @@ fun SettingsScreen(
     onUnregisterMember: (targetUid: String) -> Unit = {},
     onChangeThemeMode: (ThemeMode) -> Unit,
     onChangeColorPalette: (AppColorPalette) -> Unit,
+    onChangeShowRecordedBy: (Boolean) -> Unit = {},
     onChangeActiveHours: (startMinute: Int, endMinute: Int) -> Unit = { _, _ -> },
     onChangeDefaultLeadTimeDays: (days: Int) -> Unit = {},
     onOpenArtisansTab: () -> Unit,
@@ -192,6 +197,7 @@ fun SettingsScreen(
     var teamRolesExpanded by rememberSaveable { mutableStateOf(false) }
     var childSyncExpanded by rememberSaveable { mutableStateOf(false) }
     var scheduleExpanded by rememberSaveable { mutableStateOf(false) }
+    var recordedByExpanded by rememberSaveable { mutableStateOf(false) }
     var appearanceExpanded by rememberSaveable { mutableStateOf(false) }
     var backupExpanded by rememberSaveable { mutableStateOf(false) }
     var includePrefsInBackup by rememberSaveable { mutableStateOf(true) }
@@ -672,6 +678,127 @@ fun SettingsScreen(
                                     label = { Text("$days days") }
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // 4C. Global "Recorded by" Visibility (Collapsible, collapsed by default)
+            item(key = "settings_recorded_by_visibility_card") {
+                CollapsibleSettingsCapsule(
+                    title = "\"Recorded by\" Visibility",
+                    subtitle = if (showRecordedBy) {
+                        "Attribution labels shown on records"
+                    } else {
+                        "Attribution labels hidden across app"
+                    },
+                    icon = if (showRecordedBy) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                    expanded = recordedByExpanded,
+                    onToggle = { recordedByExpanded = !recordedByExpanded },
+                    capsuleBorder = capsuleBorder,
+                    cardTestTag = "settings_recorded_by_card",
+                    trailingBadge = {
+                        StatusBadge(
+                            text = if (showRecordedBy) "Visible" else "Hidden",
+                            color = if (showRecordedBy) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Controls whether \"Recorded by Name (Role)\" appears on Orders, Dispatches, Toys, Materials, Artisans, Assignments, and Material Calculations.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (showRecordedBy) {
+                            SuccessGreen.copy(alpha = 0.08f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        },
+                        border = BorderStroke(
+                            width = 1.2.dp,
+                            color = if (showRecordedBy) {
+                                SuccessGreen.copy(alpha = 0.42f)
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onChangeShowRecordedBy(!showRecordedBy) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 56.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Show \"Recorded by\" Labels",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (showRecordedBy) {
+                                        "On — visible throughout the project"
+                                    } else {
+                                        "Off — hidden throughout the project"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (showRecordedBy) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = showRecordedBy,
+                                onCheckedChange = onChangeShowRecordedBy,
+                                modifier = Modifier.testTag("settings_recorded_by_switch")
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Preview on Order / Dispatch Cards",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (showRecordedBy) {
+                                    "Recorded by ${userProfile?.displayName?.ifBlank { "Studio Lead" } ?: "Studio Lead"} (${effectiveRole.displayName})"
+                                } else {
+                                    "Hidden — card attribution line will not be shown"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = if (showRecordedBy) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }

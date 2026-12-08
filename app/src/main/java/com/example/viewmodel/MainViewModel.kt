@@ -532,6 +532,9 @@ class MainViewModel(
     val colorPalette: StateFlow<AppColorPalette> = themePreferences.colorPalette
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), AppColorPalette.ARTISAN_TEAL)
 
+    val showRecordedBy: StateFlow<Boolean> = themePreferences.showRecordedBy
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), true)
+
     val artisanScheduleConfig: StateFlow<ArtisanScheduleConfig> = themePreferences.artisanScheduleConfig
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ArtisanScheduleConfig())
 
@@ -826,6 +829,12 @@ class MainViewModel(
     fun setColorPalette(palette: AppColorPalette) {
         viewModelScope.launch {
             themePreferences.setColorPalette(palette)
+        }
+    }
+
+    fun setShowRecordedBy(visible: Boolean) {
+        viewModelScope.launch {
+            themePreferences.setShowRecordedBy(visible)
         }
     }
 

@@ -1,5 +1,11 @@
 package com.example.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -8,8 +14,12 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import com.example.model.AppColorPalette
 import com.example.model.ThemeMode
 
@@ -551,6 +561,12 @@ val CrochetShapes = Shapes(
     large = RoundedCornerShape(24.dp)
 )
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 fun CrochetCraftTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -563,6 +579,34 @@ fun CrochetCraftTheme(
         ThemeMode.DARK -> true
     }
     val colorScheme = resolveColorScheme(colorPalette, useDark)
+    val view = LocalView.current
+
+    if (!view.isInEditMode) {
+        LaunchedEffect(useDark, view) {
+            val activity = view.context.findActivity()
+            if (activity is ComponentActivity) {
+                val barStyle = if (useDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                activity.enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+            }
+        }
+        SideEffect {
+            val activity = view.context.findActivity() ?: return@SideEffect
+            WindowCompat.getInsetsController(activity.window, view).apply {
+                isAppearanceLightStatusBars = !useDark
+                isAppearanceLightNavigationBars = !useDark
+            }
+        }
+    }
 
     MaterialTheme(
         colorScheme = colorScheme,

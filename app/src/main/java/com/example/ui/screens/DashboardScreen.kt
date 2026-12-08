@@ -157,6 +157,7 @@ fun DashboardScreen(
         orders.partition { (it.quantity - it.dispatchedQty) > 0L }
     }
     var showAllActiveOrders by rememberSaveable { mutableStateOf(false) }
+    var showAllRecentDispatches by rememberSaveable { mutableStateOf(false) }
     val pendingCollections = collections.filter {
         it.verificationStatusEnum == CollectionVerificationStatus.PENDING_VERIFICATION
     }
@@ -716,138 +717,6 @@ fun DashboardScreen(
                 }
             }
 
-            if (activeOrders.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "Active Production Orders (${activeOrders.size})",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-                val displayedActiveOrders = if (showAllActiveOrders) activeOrders else activeOrders.take(3)
-                items(displayedActiveOrders, key = { "${it.userId}:${it.id}" }) { order ->
-                    val recordedBy = formatRecordedByLabel(
-                        order.recordedByName, order.recordedByRole, order.recordedByUid, order.userId, usersById
-                    )
-                    val pendingQty = (order.quantity - order.dispatchedQty).coerceAtLeast(0L)
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFFFDF0E5),
-                                border = BorderStroke(1.2.dp, Color(0xFFECCDB8)),
-                                shadowElevation = 0.dp,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = order.orderCode,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 14.sp,
-                                        lineHeight = 17.sp,
-                                        letterSpacing = 0.3.sp
-                                    ),
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF3E2723),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = order.toyName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Ordered ${formatDate(order.orderDateMillis)} • Due ${formatDate(order.desiredDispatchDateMillis)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (recordedBy != null) {
-                                        Text(
-                                            text = recordedBy,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        horizontalAlignment = Alignment.End
-                                    ) {
-                                        Text(
-                                            text = "Bal: $pendingQty",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                        Text(
-                                            text = "${order.dispatchedQty}/${order.quantity} disp.",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if (activeOrders.size > 3) {
-                    item(key = "dashboard_active_orders_show_more") {
-                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            TextButton(
-                                onClick = { showAllActiveOrders = !showAllActiveOrders },
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 44.dp)
-                                    .testTag("dashboard_active_orders_show_more")
-                            ) {
-                                Icon(
-                                    imageVector = if (showAllActiveOrders) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (showAllActiveOrders) "Show Less" else "Show More (${activeOrders.size - 3} more)")
-                            }
-                        }
-                    }
-                }
-            }
-
             if (completedOrders.isNotEmpty()) {
                 item(key = "dashboard_completed_orders_capsule") {
                     var completedExpanded by rememberSaveable { mutableStateOf(false) }
@@ -931,8 +800,7 @@ fun DashboardScreen(
                                                     Text(
                                                         text = "${order.orderCode} • ${order.toyName}",
                                                         style = MaterialTheme.typography.titleSmall,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        maxLines = 2
                                                     )
                                                     Text(
                                                         text = "Completed & Dispatched ${formatDate(order.desiredDispatchDateMillis)}",
@@ -970,14 +838,144 @@ fun DashboardScreen(
                 }
             }
 
-            if (dispatches.isNotEmpty()) {
+            if (activeOrders.isNotEmpty()) {
                 item {
                     Text(
-                        text = "Recent Dispatches",
+                        text = "Active Production Orders (${activeOrders.size})",
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
-                items(dispatches.take(3), key = { "${it.userId}:${it.id}" }) { dispatch ->
+                val displayedActiveOrders = if (showAllActiveOrders) activeOrders else activeOrders.take(3)
+                items(displayedActiveOrders, key = { "${it.userId}:${it.id}" }) { order ->
+                    val recordedBy = formatRecordedByLabel(
+                        order.recordedByName, order.recordedByRole, order.recordedByUid, order.userId, usersById
+                    )
+                    val pendingQty = (order.quantity - order.dispatchedQty).coerceAtLeast(0L)
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFFFDF0E5),
+                                border = BorderStroke(1.2.dp, Color(0xFFECCDB8)),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = order.orderCode,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 14.sp,
+                                        lineHeight = 17.sp,
+                                        letterSpacing = 0.3.sp
+                                    ),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF3E2723),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = order.toyName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2
+                                    )
+                                    Text(
+                                        text = "Ordered ${formatDate(order.orderDateMillis)} • Due ${formatDate(order.desiredDispatchDateMillis)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2
+                                    )
+                                    if (recordedBy != null) {
+                                        Text(
+                                            text = recordedBy,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        horizontalAlignment = Alignment.End
+                                    ) {
+                                        Text(
+                                            text = "Bal: $pendingQty",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Text(
+                                            text = "${order.dispatchedQty}/${order.quantity} disp.",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (activeOrders.size > 3) {
+                    item(key = "dashboard_active_orders_show_more") {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            TextButton(
+                                onClick = { showAllActiveOrders = !showAllActiveOrders },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .testTag("dashboard_active_orders_show_more")
+                            ) {
+                                Icon(
+                                    imageVector = if (showAllActiveOrders) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (showAllActiveOrders) "Show Less" else "Show More (${activeOrders.size - 3} more)")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (dispatches.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Recent Dispatches (${dispatches.size})",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+                val displayedDispatches = if (showAllRecentDispatches) dispatches else dispatches.take(3)
+                items(displayedDispatches, key = { "${it.userId}:${it.id}" }) { dispatch ->
                     val recordedBy = formatRecordedByLabel(
                         dispatch.recordedByName, dispatch.recordedByRole, dispatch.recordedByUid, dispatch.userId, usersById
                     )
@@ -1025,6 +1023,26 @@ fun DashboardScreen(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 color = SuccessGreen
                             )
+                        }
+                    }
+                }
+                if (dispatches.size > 3) {
+                    item(key = "dashboard_recent_dispatches_show_more") {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            TextButton(
+                                onClick = { showAllRecentDispatches = !showAllRecentDispatches },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .testTag("dashboard_recent_dispatches_show_more")
+                            ) {
+                                Icon(
+                                    imageVector = if (showAllRecentDispatches) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (showAllRecentDispatches) "Show Less" else "Show More (${dispatches.size - 3} more)")
+                            }
                         }
                     }
                 }

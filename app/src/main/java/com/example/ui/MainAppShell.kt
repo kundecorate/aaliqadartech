@@ -55,6 +55,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -106,6 +107,7 @@ import com.example.ui.components.BirthdayCelebrationPopupDialog
 import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.CrochetTopBar
 import com.example.ui.components.DispatchReminderPopupDialog
+import com.example.ui.components.LocalShowRecordedBy
 import com.example.ui.components.WarasCelebrationPopupDialog
 import com.example.ui.screens.ActivationCodesScreen
 import com.example.ui.screens.AppTab
@@ -167,6 +169,7 @@ fun MainAppShell(currentUserId: String) {
     val isPinBusy by viewModel.isPinBusy.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val colorPalette by viewModel.colorPalette.collectAsStateWithLifecycle()
+    val showRecordedBy by viewModel.showRecordedBy.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val userProfileState by viewModel.userProfileState.collectAsStateWithLifecycle()
     val effectiveRole by viewModel.effectiveRole.collectAsStateWithLifecycle()
@@ -384,6 +387,7 @@ fun MainAppShell(currentUserId: String) {
     }
 
     CrochetCraftTheme(themeMode = themeMode, colorPalette = colorPalette) {
+        CompositionLocalProvider(LocalShowRecordedBy provides showRecordedBy) {
         val firebaseUser = Firebase.auth.currentUser
         when (val sessionState = activationSessionState) {
             is ActivationSessionState.Loading -> {
@@ -803,6 +807,7 @@ fun MainAppShell(currentUserId: String) {
                                     progressEvents = progressEvents,
                                     themeMode = themeMode,
                                     colorPalette = colorPalette,
+                                    showRecordedBy = showRecordedBy,
                                     scheduleConfig = artisanScheduleConfig,
                                     isOnline = isOnline,
                                     isSubmitting = isSubmitting,
@@ -828,6 +833,7 @@ fun MainAppShell(currentUserId: String) {
                                     onUnregisterMember = viewModel::unregisterTeamMember,
                                     onChangeThemeMode = viewModel::setThemeMode,
                                     onChangeColorPalette = viewModel::setColorPalette,
+                                    onChangeShowRecordedBy = viewModel::setShowRecordedBy,
                                     onChangeActiveHours = viewModel::setArtisanActiveHours,
                                     onChangeDefaultLeadTimeDays = viewModel::setDefaultLeadTimeDays,
                                     onOpenArtisansTab = {
@@ -922,6 +928,7 @@ fun MainAppShell(currentUserId: String) {
             )
         }
 
+        }
     }
 }
 

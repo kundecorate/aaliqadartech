@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -22,6 +23,7 @@ class ThemePreferences(private val context: Context) {
     private val activeStartKey = intPreferencesKey("artisan_active_start_minute")
     private val activeEndKey = intPreferencesKey("artisan_active_end_minute")
     private val leadTimeDaysKey = intPreferencesKey("default_lead_time_days")
+    private val showRecordedByKey = booleanPreferencesKey("show_recorded_by")
 
     private fun popupShownKey(artisanId: String) =
         stringPreferencesKey("artisan_popup_shown_${artisanId.ifBlank { "default" }}")
@@ -39,6 +41,10 @@ class ThemePreferences(private val context: Context) {
 
     val colorPalette: Flow<AppColorPalette> = context.applicationContext.dataStore.data.map { prefs ->
         AppColorPalette.fromRaw(prefs[paletteKey])
+    }
+
+    val showRecordedBy: Flow<Boolean> = context.applicationContext.dataStore.data.map { prefs ->
+        prefs[showRecordedByKey] ?: true
     }
 
     val artisanScheduleConfig: Flow<ArtisanScheduleConfig> = context.applicationContext.dataStore.data.map { prefs ->
@@ -79,6 +85,12 @@ class ThemePreferences(private val context: Context) {
     suspend fun setDefaultLeadTimeDays(days: Int) {
         context.applicationContext.dataStore.edit { prefs ->
             prefs[leadTimeDaysKey] = days.coerceIn(1, 90)
+        }
+    }
+
+    suspend fun setShowRecordedBy(visible: Boolean) {
+        context.applicationContext.dataStore.edit { prefs ->
+            prefs[showRecordedByKey] = visible
         }
     }
 

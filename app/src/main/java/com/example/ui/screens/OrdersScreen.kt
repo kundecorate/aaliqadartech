@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.AssignmentInd
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PostAdd
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -80,6 +82,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -105,10 +108,12 @@ import com.example.model.startOfDayMillis
 import com.example.ui.components.AppFormDialog
 import com.example.ui.components.CollapsibleSectionCapsule
 import com.example.ui.components.CompactFormTextField
+import com.example.ui.components.CompactSearchField
 import com.example.ui.components.ConfirmationDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FormSectionHeader
+import com.example.ui.components.LocalShowRecordedBy
 import com.example.ui.components.RoleRestrictedBanner
 import com.example.ui.components.bringIntoViewOnIme
 import com.example.ui.components.formatRecordedByLabel
@@ -244,6 +249,7 @@ private fun NewOrderTabContent(
     var qtyText by remember { mutableStateOf("") }
     var showValidation by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
+    var showAddAnotherNewOrderDialog by remember { mutableStateOf(false) }
     var editingOrder by remember { mutableStateOf<ToyOrder?>(null) }
     var deletingOrder by remember { mutableStateOf<ToyOrder?>(null) }
     var newOrderExpanded by rememberSaveable { mutableStateOf(false) }
@@ -556,69 +562,96 @@ private fun NewOrderTabContent(
                         subtitle = "Select a toy and quantity above to generate a tracked production order with a unique Order ID."
                     )
                 } else {
-                    val activeOrders = remember(orders) { orders.filter { (it.quantity - it.dispatchedQty) > 0L } }
-                    val completedOrders = remember(orders) { orders.filter { (it.quantity - it.dispatchedQty) <= 0L } }
-                    val orderedLedger = remember(activeOrders, completedOrders) { activeOrders + completedOrders }
+                    var ordersLedgerSearchQuery by rememberSaveable { mutableStateOf("") }
                     var showAllLedgerOrders by rememberSaveable { mutableStateOf(false) }
+                    val showRecordedBy = LocalShowRecordedBy.current
+                    val filteredOrders = remember(orders, ordersLedgerSearchQuery, showRecordedBy) {
+                        val q = ordersLedgerSearchQuery.trim().lowercase()
+                        if (q.isEmpty()) orders
+                        else orders.filter { order ->
+                            order.orderCode.lowercase().contains(q) ||
+                                order.toyName.lowercase().contains(q) ||
+                                order.toyCode.lowercase().contains(q) ||
+                                order.categoryName.lowercase().contains(q) ||
+                                order.statusEnum.label.lowercase().contains(q) ||
+                                (showRecordedBy && order.recordedByName.lowercase().contains(q))
+                        }
+                    }
+                    val activeOrders = remember(filteredOrders) { filteredOrders.filter { (it.quantity - it.dispatchedQty) > 0L } }
+                    val completedOrders = remember(filteredOrders) { filteredOrders.filter { (it.quantity - it.dispatchedQty) <= 0L } }
+                    val orderedLedger = remember(activeOrders, completedOrders) { activeOrders + completedOrders }
                     val displayedLedgerOrders = if (showAllLedgerOrders) orderedLedger else orderedLedger.take(3)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        displayedLedgerOrders.forEachIndexed { idx, order ->
-                            val isCompletedOrder = (order.quantity - order.dispatchedQty) <= 0L
-                            val prevIsActive = idx > 0 && (displayedLedgerOrders[idx - 1].quantity - displayedLedgerOrders[idx - 1].dispatchedQty) > 0L
-                            if (isCompletedOrder && (prevIsActive || (idx == 0 && activeOrders.isEmpty()))) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = SuccessGreen.copy(alpha = 0.12f),
-                                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f))
+                        CompactSearchField(
+                            query = ordersLedgerSearchQuery,
+                            onQueryChange = { ordersLedgerSearchQuery = it },
+                            placeholder = "Search order no., toy, code, or status...",
+                            modifier = Modifier.testTag("orders_ledger_search_input")
+                        )
+                        if (orderedLedger.isEmpty()) {
+                            EmptyStateCard(
+                                title = "No Matching Orders",
+                                subtitle = "Try a different order no., toy name, toy code, or status."
+                            )
+                        } else {
+                            displayedLedgerOrders.forEachIndexed { idx, order ->
+                                val isCompletedOrder = (order.quantity - order.dispatchedQty) <= 0L
+                                val prevIsActive = idx > 0 && (displayedLedgerOrders[idx - 1].quantity - displayedLedgerOrders[idx - 1].dispatchedQty) > 0L
+                                if (isCompletedOrder && (prevIsActive || (idx == 0 && activeOrders.isEmpty()))) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = SuccessGreen.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f))
+                                    ) {
+                                        Text(
+                                            text = "Completed Orders (${completedOrders.size})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SuccessGreen,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                val canEditThisOrder = canEditOrders && (order.statusEnum != OrderStatus.DISPATCHED || canOverrideDispatched)
+                                val canDeleteThisOrder = canDeleteOrders && ((order.statusEnum != OrderStatus.DISPATCHED && order.dispatchedQty == 0L) || canOverrideDispatched)
+                                val recordedBy = formatRecordedByLabel(
+                                    order.recordedByName, order.recordedByRole, order.recordedByUid, order.userId, usersById
+                                )
+                                val matchingToy = remember(order.toyId, order.toyCode, order.toyName, toys) {
+                                    toys.firstOrNull { it.id == order.toyId && !it.photoUri.isNullOrBlank() }
+                                        ?: toys.firstOrNull { it.toyCode.equals(order.toyCode, ignoreCase = true) && !it.photoUri.isNullOrBlank() }
+                                        ?: toys.firstOrNull { it.toyName.trim().equals(order.toyName.trim(), ignoreCase = true) && !it.photoUri.isNullOrBlank() }
+                                        ?: toys.firstOrNull { it.id == order.toyId }
+                                }
+                                OrderCard(
+                                    order = order,
+                                    toyPhotoUri = matchingToy?.photoUri,
+                                    recordedByLabel = recordedBy,
+                                    canEditOrders = canEditThisOrder,
+                                    canDeleteOrders = canDeleteThisOrder,
+                                    onEditOrder = { editingOrder = order },
+                                    onDelete = { deletingOrder = order }
+                                )
+                            }
+                            if (orderedLedger.size > 3) {
+                                TextButton(
+                                    onClick = { showAllLedgerOrders = !showAllLedgerOrders },
+                                    modifier = Modifier
+                                        .align(Alignment.CenterHorizontally)
+                                        .defaultMinSize(minHeight = 44.dp)
+                                        .testTag("orders_ledger_show_more_button")
                                 ) {
+                                    Icon(
+                                        imageVector = if (showAllLedgerOrders) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = "Completed Orders (${completedOrders.size})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SuccessGreen,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        text = if (showAllLedgerOrders) "Show Less" else "Show More (${orderedLedger.size - 3} more)",
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                            }
-                            val canEditThisOrder = canEditOrders && (order.statusEnum != OrderStatus.DISPATCHED || canOverrideDispatched)
-                            val canDeleteThisOrder = canDeleteOrders && ((order.statusEnum != OrderStatus.DISPATCHED && order.dispatchedQty == 0L) || canOverrideDispatched)
-                            val recordedBy = formatRecordedByLabel(
-                                order.recordedByName, order.recordedByRole, order.recordedByUid, order.userId, usersById
-                            )
-                            val matchingToy = remember(order.toyId, order.toyCode, order.toyName, toys) {
-                                toys.firstOrNull { it.id == order.toyId && !it.photoUri.isNullOrBlank() }
-                                    ?: toys.firstOrNull { it.toyCode.equals(order.toyCode, ignoreCase = true) && !it.photoUri.isNullOrBlank() }
-                                    ?: toys.firstOrNull { it.toyName.trim().equals(order.toyName.trim(), ignoreCase = true) && !it.photoUri.isNullOrBlank() }
-                                    ?: toys.firstOrNull { it.id == order.toyId }
-                            }
-                            OrderCard(
-                                order = order,
-                                toyPhotoUri = matchingToy?.photoUri,
-                                recordedByLabel = recordedBy,
-                                canEditOrders = canEditThisOrder,
-                                canDeleteOrders = canDeleteThisOrder,
-                                onEditOrder = { editingOrder = order },
-                                onDelete = { deletingOrder = order }
-                            )
-                        }
-                        if (orderedLedger.size > 3) {
-                            TextButton(
-                                onClick = { showAllLedgerOrders = !showAllLedgerOrders },
-                                modifier = Modifier
-                                    .align(Alignment.CenterHorizontally)
-                                    .defaultMinSize(minHeight = 44.dp)
-                                    .testTag("orders_ledger_show_more_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (showAllLedgerOrders) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = if (showAllLedgerOrders) "Show Less" else "Show More (${orderedLedger.size - 3} more)",
-                                    fontWeight = FontWeight.SemiBold
-                                )
                             }
                         }
                     }
@@ -638,9 +671,35 @@ private fun NewOrderTabContent(
                 onCreateOrder(orderDateMillis, selectedToy!!, qty, desiredDispatchMillis) {
                     qtyText = ""
                     showValidation = false
+                    showAddAnotherNewOrderDialog = true
                 }
             },
             onDismiss = { showConfirm = false }
+        )
+    }
+
+    if (showAddAnotherNewOrderDialog) {
+        ConfirmationDialog(
+            title = "Order Recorded",
+            message = "New order saved successfully. Do you want to add another order?",
+            confirmLabel = "Yes",
+            dismissLabel = "No",
+            iconVector = Icons.Default.CheckCircle,
+            iconTint = SuccessGreen,
+            onConfirm = {
+                showAddAnotherNewOrderDialog = false
+                newOrderExpanded = true
+            },
+            onDismiss = {
+                val nowToday = startOfDayMillis(System.currentTimeMillis())
+                orderDateMillis = nowToday
+                desiredDispatchMillis = DispatchCalendarEngine.addDaysStartOfDay(nowToday, defaultLeadTimeDays)
+                selectedToy = toys.firstOrNull()
+                qtyText = ""
+                showValidation = false
+                newOrderExpanded = false
+                showAddAnotherNewOrderDialog = false
+            }
         )
     }
 
@@ -965,7 +1024,7 @@ private fun OrderCard(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Styled Title pill matching Attachment 2
+            // Top Title pill with Order No. and Delete / Expand buttons right next to Order No.
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = Color(0xFFFDF0E5),
@@ -976,141 +1035,140 @@ private fun OrderCard(
                     .clickable { expanded = !expanded }
                     .testTag("order_title_chip_${order.id}")
             ) {
-                Text(
-                    text = order.orderCode,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 15.sp,
-                        lineHeight = 18.sp,
-                        letterSpacing = 0.3.sp
-                    ),
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF3E2723),
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = order.orderCode,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 15.sp,
+                            lineHeight = 18.sp,
+                            letterSpacing = 0.3.sp
+                        ),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF3E2723),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { expanded = !expanded },
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                .testTag("toggle_order_${order.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (expanded) "Collapse order ${order.orderCode}" else "Expand order ${order.orderCode}",
+                                tint = Color(0xFF3E2723),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        if (canDeleteOrders) {
+                            IconButton(
+                                onClick = onDelete,
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                    .testTag("delete_order_${order.id}")
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Delete order ${order.orderCode}",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
-            // Row with toy photo, status pill, toy details, and expand/delete controls
+            // Full-width row with toy photo, status pill, and non-truncated toy details
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { expanded = !expanded },
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                val photoModel = rememberSyncedPhotoModel(toyPhotoUri, R.drawable.img_toy_placeholder)
+                val placeholderPainter = painterResource(R.drawable.img_toy_placeholder)
+                AsyncImage(
+                    model = photoModel,
+                    contentDescription = order.toyName,
+                    placeholder = placeholderPainter,
+                    error = placeholderPainter,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(
+                            1.dp,
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+                            RoundedCornerShape(12.dp)
+                        ),
+                    contentScale = ContentScale.Crop
+                )
+                Column(
                     modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    val photoModel = rememberSyncedPhotoModel(toyPhotoUri, R.drawable.img_toy_placeholder)
-                    val placeholderPainter = painterResource(R.drawable.img_toy_placeholder)
-                    AsyncImage(
-                        model = photoModel,
-                        contentDescription = order.toyName,
-                        placeholder = placeholderPainter,
-                        error = placeholderPainter,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
-                                RoundedCornerShape(12.dp)
-                            ),
-                        contentScale = ContentScale.Crop
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = statusColor.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+                        shadowElevation = 0.dp
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = statusColor.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
-                            shadowElevation = 0.dp
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = statusIcon,
-                                    contentDescription = null,
-                                    tint = statusColor,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = statusLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                                    color = statusColor,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${order.toyName} (${order.toyCode})",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${order.quantity} ordered • ${order.assignedQty} assigned • ${order.dispatchedQty} disp.",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            fontFamily = JetBrainsMonoFontFamily,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = buildString {
-                                append("Due ${formatDate(order.desiredDispatchDateMillis)}")
-                                if (recordedByLabel != null) {
-                                    append(" • ")
-                                    append(recordedByLabel)
-                                }
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { expanded = !expanded },
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("toggle_order_${order.id}")
-                    ) {
-                        Icon(
-                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = if (expanded) "Collapse order ${order.orderCode}" else "Expand order ${order.orderCode}",
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    if (canDeleteOrders) {
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("delete_order_${order.id}")
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                Icons.Default.Delete,
-                                contentDescription = "Delete order ${order.orderCode}",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
+                                imageVector = statusIcon,
+                                contentDescription = null,
+                                tint = statusColor,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                color = statusColor,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
+                    Text(
+                        text = "${order.toyName} (${order.toyCode})",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        softWrap = true
+                    )
+                    Text(
+                        text = "${order.quantity} ordered • ${order.assignedQty} assigned • ${order.dispatchedQty} disp.",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        color = MaterialTheme.colorScheme.primary,
+                        softWrap = true
+                    )
+                    Text(
+                        text = buildString {
+                            append("Due ${formatDate(order.desiredDispatchDateMillis)}")
+                            if (recordedByLabel != null) {
+                                append(" • ")
+                                append(recordedByLabel)
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        softWrap = true
+                    )
                 }
             }
 
@@ -1268,9 +1326,24 @@ private fun ArtisanPlacementTabContent(
     }
     var showValidation by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
+    var showAddAnotherPlacementDialog by remember { mutableStateOf(false) }
+    var pendingRemoveRowIndex by remember { mutableStateOf<Int?>(null) }
     var deletingAssignment by remember { mutableStateOf<ArtisanAssignment?>(null) }
+    var toySearchQuery by rememberSaveable { mutableStateOf("") }
+    var assignmentSearchQuery by rememberSaveable { mutableStateOf("") }
     var artisanPlacementExpanded by rememberSaveable { mutableStateOf(false) }
     var assignmentsExpanded by rememberSaveable { mutableStateOf(false) }
+    var showAllAssignments by rememberSaveable { mutableStateOf(false) }
+
+    val filteredToys = remember(toys, toySearchQuery) {
+        val q = toySearchQuery.trim().lowercase()
+        if (q.isEmpty()) toys
+        else toys.filter {
+            it.toyName.lowercase().contains(q) ||
+                it.toyCode.lowercase().contains(q) ||
+                it.categoryName.lowercase().contains(q)
+        }
+    }
 
     val focusManager = LocalFocusManager.current
     val pendingQty = selectedOrder?.pendingToAssignQty ?: 0L
@@ -1348,6 +1421,25 @@ private fun ArtisanPlacementTabContent(
                                         onDateSelected = { artisanOrderDateMillis = startOfDayMillis(it) }
                                     )
 
+                                    OutlinedTextField(
+                                        value = toySearchQuery,
+                                        onValueChange = { toySearchQuery = it },
+                                        placeholder = { Text("Search toy by name, code, or category...") },
+                                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search toy") },
+                                        trailingIcon = if (toySearchQuery.isNotEmpty()) {
+                                            {
+                                                IconButton(onClick = { toySearchQuery = "" }) {
+                                                    Icon(Icons.Default.Close, contentDescription = "Clear toy search")
+                                                }
+                                            }
+                                        } else null,
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("placement_toy_search_input")
+                                    )
+
                                     ExposedDropdownMenuBox(
                                         expanded = toyExpanded,
                                         onExpandedChange = { toyExpanded = it }
@@ -1364,16 +1456,71 @@ private fun ArtisanPlacementTabContent(
                                         )
                                         ExposedDropdownMenu(
                                             expanded = toyExpanded,
-                                            onDismissRequest = { toyExpanded = false }
+                                            onDismissRequest = { toyExpanded = false },
+                                            modifier = Modifier.background(MaterialTheme.colorScheme.surface)
                                         ) {
-                                            toys.forEach { toy ->
-                                                val toyPending = orders.filter { it.toyId == toy.id }.sumOf { it.pendingToAssignQty }
+                                            if (filteredToys.isEmpty()) {
                                                 DropdownMenuItem(
-                                                    text = { Text("${toy.toyName} (${toy.toyCode}) • Pending: $toyPending") },
-                                                    onClick = {
-                                                        selectedToy = toy
-                                                        toyExpanded = false
-                                                    }
+                                                    text = { Text("No matching toys") },
+                                                    onClick = { toyExpanded = false }
+                                                )
+                                            } else {
+                                                filteredToys.forEach { toy ->
+                                                    val toyPending = orders.filter { it.toyId == toy.id }.sumOf { it.pendingToAssignQty }
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                                Text(
+                                                                    text = toy.toyName,
+                                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                                        fontFamily = FontFamily.SansSerif,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        fontSize = 15.sp
+                                                                    )
+                                                                )
+                                                                Text(
+                                                                    text = "${toy.toyCode} • ${toy.categoryName} • Pending: $toyPending",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        },
+                                                        onClick = {
+                                                            selectedToy = toy
+                                                            toyExpanded = false
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (selectedToy != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = selectedToy!!.toyName,
+                                                    style = MaterialTheme.typography.titleMedium.copy(
+                                                        fontFamily = FontFamily.SansSerif,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 18.sp,
+                                                        lineHeight = 22.sp
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "${selectedToy!!.toyCode} • ${selectedToy!!.categoryName}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    color = MaterialTheme.colorScheme.primary
                                                 )
                                             }
                                         }
@@ -1415,31 +1562,11 @@ private fun ArtisanPlacementTabContent(
 
                             // Group 2: Artisan Assignment Grid
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    FormSectionHeader(
-                                        title = "Artisan Assignment Grid",
-                                        compact = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedButton(
-                                        enabled = activeArtisans.isNotEmpty(),
-                                        onClick = {
-                                            gridRows.add(PlacementRowState(key = rowSeed++, selectedArtisan = activeArtisans.firstOrNull()))
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag("add_artisan_row_button")
-                                    ) {
-                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Add Artisan")
-                                    }
-                                }
+                                FormSectionHeader(
+                                    title = "Artisan Assignment Grid",
+                                    compact = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
 
                                 if (activeArtisans.isEmpty()) {
                                     Surface(
@@ -1512,7 +1639,7 @@ private fun ArtisanPlacementTabContent(
                                                 }
                                                 if (gridRows.size > 1) {
                                                     IconButton(
-                                                        onClick = { gridRows.removeAt(index) },
+                                                        onClick = { pendingRemoveRowIndex = index },
                                                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                                     ) {
                                                         Icon(
@@ -1637,6 +1764,23 @@ private fun ArtisanPlacementTabContent(
                                         }
                                     }
                                 }
+
+                                OutlinedButton(
+                                    enabled = activeArtisans.isNotEmpty(),
+                                    onClick = {
+                                        gridRows.add(PlacementRowState(key = rowSeed++, selectedArtisan = activeArtisans.firstOrNull()))
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("add_artisan_row_button")
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Add Artisan", fontWeight = FontWeight.SemiBold)
+                                }
                             }
 
                             // Group 3: Allocation Summary & Submit
@@ -1751,72 +1895,151 @@ private fun ArtisanPlacementTabContent(
                         subtitle = "Assign pending order quantities to artisans above to start crochet production."
                     )
                 } else {
+                    val filteredAssignments = remember(assignments, assignmentSearchQuery) {
+                        val q = assignmentSearchQuery.trim().lowercase()
+                        if (q.isEmpty()) assignments
+                        else assignments.filter {
+                            it.artisanName.lowercase().contains(q) ||
+                                it.orderCode.lowercase().contains(q) ||
+                                it.toyName.lowercase().contains(q)
+                        }
+                    }
+                    val displayedAssignments = if (showAllAssignments) filteredAssignments else filteredAssignments.take(3)
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        assignments.forEach { assignment ->
-                            val recordedBy = formatRecordedByLabel(
-                                assignment.recordedByName, assignment.recordedByRole, assignment.recordedByUid, assignment.userId, usersById
+                        CompactSearchField(
+                            query = assignmentSearchQuery,
+                            onQueryChange = { assignmentSearchQuery = it },
+                            placeholder = "Search artisan, order no., or toy...",
+                            modifier = Modifier.testTag("active_assignments_search_input")
+                        )
+
+                        if (filteredAssignments.isEmpty()) {
+                            EmptyStateCard(
+                                title = "No Matching Assignments",
+                                subtitle = "Try a different artisan name, order number, or toy name."
                             )
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                        } else {
+                            displayedAssignments.forEach { assignment ->
+                                val recordedBy = formatRecordedByLabel(
+                                    assignment.recordedByName, assignment.recordedByRole, assignment.recordedByUid, assignment.userId, usersById
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        // Top bar: Order No. on left, Balance + Delete on top right next to Order No.
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = Color(0xFFFDF0E5),
+                                                border = BorderStroke(1.dp, Color(0xFFECCDB8))
+                                            ) {
+                                                Text(
+                                                    text = assignment.orderCode,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF3E2723),
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = if (assignment.pendingBalanceQty > 0L) WarningAmber.copy(alpha = 0.14f) else SuccessGreen.copy(alpha = 0.14f)
+                                                ) {
+                                                    Text(
+                                                        text = "Bal: ${assignment.pendingBalanceQty}/${assignment.qtyAssigned}",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontFamily = JetBrainsMonoFontFamily,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (assignment.pendingBalanceQty > 0L) WarningAmber else SuccessGreen,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                                if (canDelete && (assignment.completedQty == 0L || canOverrideDispatched)) {
+                                                    IconButton(
+                                                        onClick = { deletingAssignment = assignment },
+                                                        modifier = Modifier
+                                                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                                            .testTag("delete_assignment_${assignment.id}")
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Delete,
+                                                            contentDescription = "Delete assignment ${assignment.orderCode}",
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
                                         Text(
                                             text = assignment.artisanName,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 17.sp,
+                                                lineHeight = 22.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            softWrap = true
                                         )
+
                                         Text(
-                                            text = "${assignment.orderCode} • ${assignment.toyName}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = assignment.toyName,
+                                            style = MaterialTheme.typography.bodyLarge.copy(
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 15.5.sp,
+                                                lineHeight = 20.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            softWrap = true
                                         )
+
                                         Text(
-                                            text = "Assigned: ${formatDate(assignment.artisanOrderDateMillis)}" +
+                                            text = "Assigned: ${formatDate(assignment.artisanOrderDateMillis)} • Completed: ${assignment.completedQty} pcs" +
                                                 (if (recordedBy != null) " • $recordedBy" else ""),
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            softWrap = true
                                         )
                                     }
-                                    Spacer(Modifier.width(8.dp))
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = "Bal: ${assignment.pendingBalanceQty} / ${assignment.qtyAssigned}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            color = if (assignment.pendingBalanceQty > 0L) WarningAmber else SuccessGreen
+                                }
+                            }
+                            if (filteredAssignments.size > 3) {
+                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    TextButton(
+                                        onClick = { showAllAssignments = !showAllAssignments },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 44.dp)
+                                            .testTag("active_assignments_show_more")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (showAllAssignments) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
                                         )
-                                        Text(
-                                            text = "Completed: ${assignment.completedQty}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (canDelete && (assignment.completedQty == 0L || canOverrideDispatched)) {
-                                        IconButton(
-                                            onClick = { deletingAssignment = assignment },
-                                            modifier = Modifier
-                                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                                .testTag("delete_assignment_${assignment.id}")
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Delete,
-                                                contentDescription = "Delete assignment ${assignment.orderCode}",
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
-                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (showAllAssignments) "Show Less" else "Show More (${filteredAssignments.size - 3} more)")
                                     }
                                 }
                             }
@@ -1841,6 +2064,24 @@ private fun ArtisanPlacementTabContent(
         )
     }
 
+    pendingRemoveRowIndex?.let { removeIdx ->
+        val row = gridRows.getOrNull(removeIdx)
+        val artisanLabel = row?.selectedArtisan?.artisanName ?: "Artisan #${removeIdx + 1}"
+        ConfirmationDialog(
+            title = "Remove Artisan Entry",
+            message = "Remove Artisan #${removeIdx + 1} ($artisanLabel) from Artisan Assignment Grid?",
+            confirmLabel = "Remove",
+            isDestructive = true,
+            onConfirm = {
+                if (removeIdx in gridRows.indices && gridRows.size > 1) {
+                    gridRows.removeAt(removeIdx)
+                }
+                pendingRemoveRowIndex = null
+            },
+            onDismiss = { pendingRemoveRowIndex = null }
+        )
+    }
+
     if (showConfirm && selectedOrder != null) {
         val unitMaterialCost = toys.firstOrNull { it.id == selectedOrder!!.toyId }?.totalMaterialCost ?: 0.0
         val drafts = gridRows.mapNotNull { row ->
@@ -1858,9 +2099,34 @@ private fun ArtisanPlacementTabContent(
                     gridRows.clear()
                     gridRows.add(PlacementRowState(key = rowSeed++, selectedArtisan = activeArtisans.firstOrNull()))
                     showValidation = false
+                    showAddAnotherPlacementDialog = true
                 }
             },
             onDismiss = { showConfirm = false }
+        )
+    }
+
+    if (showAddAnotherPlacementDialog) {
+        ConfirmationDialog(
+            title = "Artisan Placement Recorded",
+            message = "Artisan placement saved successfully. Do you want to assign another order?",
+            confirmLabel = "Yes",
+            dismissLabel = "No",
+            iconVector = Icons.Default.CheckCircle,
+            iconTint = SuccessGreen,
+            onConfirm = {
+                showAddAnotherPlacementDialog = false
+                artisanPlacementExpanded = true
+            },
+            onDismiss = {
+                artisanOrderDateMillis = startOfDayMillis(System.currentTimeMillis())
+                toySearchQuery = ""
+                gridRows.clear()
+                gridRows.add(PlacementRowState(key = rowSeed++, selectedArtisan = activeArtisans.firstOrNull()))
+                showValidation = false
+                artisanPlacementExpanded = false
+                showAddAnotherPlacementDialog = false
+            }
         )
     }
 }

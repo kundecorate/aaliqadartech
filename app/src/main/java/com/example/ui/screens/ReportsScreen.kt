@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -84,6 +85,7 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SuccessGreen
 import com.example.viewmodel.ReportFilterState
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -330,14 +332,14 @@ fun ReportsScreen(
                 }
 
                 item {
-                    FulfillmentTrendLineChartCard(rows = summary.rows)
-                }
-
-                item {
                     ReportDataTableCard(
                         groupLabel = filters.groupBy.label.removeSuffix("-wise"),
                         rows = summary.rows
                     )
+                }
+
+                item {
+                    FulfillmentTrendLineChartCard(rows = summary.rows)
                 }
             }
         }
@@ -389,65 +391,28 @@ private fun ArtisanCompletionTimeChartCard(
     metrics: List<ArtisanCompletionMetric>,
     overallAvgDays: Double
 ) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val sortedMetrics = remember(metrics) {
+        metrics.sortedBy { it.artisanName.lowercase(Locale.ENGLISH) }
+    }
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
     val fastestColor = SuccessGreen
     val standardColor = MaterialTheme.colorScheme.primary
     val slowestColor = MaterialTheme.colorScheme.tertiary
 
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+    CollapsibleSectionCapsule(
+        title = "Avg Toy Completion Time per Artisan",
+        subtitle = "Days from order placement to dispatch completion",
+        icon = Icons.Default.Schedule,
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
+        badgeText = if (sortedMetrics.isNotEmpty()) "Avg ${"%.1f".format(overallAvgDays)}d" else null,
+        borderColor = MaterialTheme.colorScheme.primary,
+        headerTestTag = "artisan_completion_time_header",
         modifier = Modifier.testTag("artisan_completion_time_card")
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Schedule,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "Avg Toy Completion Time per Artisan",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = "Days from order placement to dispatch completion",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                if (metrics.isNotEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = "Avg ${"%.1f".format(overallAvgDays)}d",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            if (metrics.isEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (sortedMetrics.isEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -461,9 +426,9 @@ private fun ArtisanCompletionTimeChartCard(
                     )
                 }
             } else {
-                val maxDays = (metrics.maxOfOrNull { it.averageCompletionDays } ?: 1.0).coerceAtLeast(1.0)
-                val minAvg = metrics.minOfOrNull { it.averageCompletionDays } ?: 0.0
-                val maxAvg = metrics.maxOfOrNull { it.averageCompletionDays } ?: 0.0
+                val maxDays = (sortedMetrics.maxOfOrNull { it.averageCompletionDays } ?: 1.0).coerceAtLeast(1.0)
+                val minAvg = sortedMetrics.minOfOrNull { it.averageCompletionDays } ?: 0.0
+                val maxAvg = sortedMetrics.maxOfOrNull { it.averageCompletionDays } ?: 0.0
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -471,7 +436,7 @@ private fun ArtisanCompletionTimeChartCard(
                 ) {
                     LegendDot(color = fastestColor, label = "Fastest")
                     LegendDot(color = standardColor, label = "Standard")
-                    if (metrics.size > 2 && maxAvg > minAvg) {
+                    if (sortedMetrics.size > 2 && maxAvg > minAvg) {
                         LegendDot(color = slowestColor, label = "Longest")
                     }
                 }
@@ -515,10 +480,10 @@ private fun ArtisanCompletionTimeChartCard(
                         modifier = Modifier
                             .weight(1f)
                             .let { mod ->
-                                if (metrics.size > 5) mod.horizontalScroll(rememberScrollState()) else mod
+                                if (sortedMetrics.size > 5) mod.horizontalScroll(rememberScrollState()) else mod
                             }
                     ) {
-                        val barTrackModifier = if (metrics.size > 5) Modifier.width((metrics.size * 76).dp) else Modifier.fillMaxWidth()
+                        val barTrackModifier = if (sortedMetrics.size > 5) Modifier.width((sortedMetrics.size * 76).dp) else Modifier.fillMaxWidth()
                         Box(modifier = barTrackModifier) {
                             Canvas(
                                 modifier = Modifier
@@ -536,15 +501,15 @@ private fun ArtisanCompletionTimeChartCard(
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.Bottom
                             ) {
-                                metrics.forEach { metric ->
+                                sortedMetrics.forEach { metric ->
                                     val fraction = (metric.averageCompletionDays / maxDays).toFloat().coerceIn(0.06f, 1f)
                                     val barColor = when {
                                         metric.averageCompletionDays <= minAvg -> fastestColor
-                                        metrics.size > 2 && metric.averageCompletionDays >= maxAvg -> slowestColor
+                                        sortedMetrics.size > 2 && metric.averageCompletionDays >= maxAvg -> slowestColor
                                         else -> standardColor
                                     }
                                     Column(
-                                        modifier = if (metrics.size > 5) Modifier.width(72.dp) else Modifier.weight(1f),
+                                        modifier = if (sortedMetrics.size > 5) Modifier.width(72.dp) else Modifier.weight(1f),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Bottom
                                     ) {
@@ -602,7 +567,7 @@ private fun ArtisanCompletionTimeChartCard(
                     Text("Avg Days", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.9f))
                     Text("Range", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.0f))
                 }
-                metrics.forEach { metric ->
+                sortedMetrics.forEach { metric ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -667,6 +632,7 @@ private fun OrderedVsDispatchedChartCard(rows: List<ReportRow>) {
         onToggle = { expanded = !expanded },
         headerTestTag = "ordered_vs_dispatched_header",
         badgeText = "${"%.0f".format(fulfillmentPct)}%",
+        borderColor = MaterialTheme.colorScheme.primary,
         modifier = Modifier.testTag("report_bar_chart_card")
     ) {
         Column(
@@ -979,50 +945,52 @@ private fun OrderedVsDispatchedChartCard(rows: List<ReportRow>) {
 
 @Composable
 private fun FulfillmentTrendLineChartCard(rows: List<ReportRow>) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val visibleRows = rows.take(8)
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
     val lineColor = MaterialTheme.colorScheme.primary
     val dotColor = MaterialTheme.colorScheme.secondary
 
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+    CollapsibleSectionCapsule(
+        title = "Fulfillment Rate % (Line Chart)",
+        subtitle = "${visibleRows.size} group(s) trend",
+        icon = Icons.Default.Assessment,
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
+        headerTestTag = "fulfillment_rate_header",
+        badgeText = if (visibleRows.isNotEmpty()) "${"%.0f".format(visibleRows.last().fulfillmentPercent)}%" else null,
+        borderColor = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.testTag("report_fulfillment_rate_card")
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Fulfillment Rate % (Line Chart)", style = MaterialTheme.typography.titleMedium)
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(130.dp)
+        ) {
+            val count = visibleRows.size
+            val bottomY = size.height - 12f
+            val usableHeight = size.height - 24f
 
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(130.dp)
-            ) {
-                val count = visibleRows.size
-                val bottomY = size.height - 12f
-                val usableHeight = size.height - 24f
+            for (i in 0..2) {
+                val y = bottomY - (usableHeight * i / 2f)
+                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+            }
 
-                for (i in 0..2) {
-                    val y = bottomY - (usableHeight * i / 2f)
-                    drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+            if (count >= 1) {
+                val path = Path()
+                val stepX = if (count == 1) 0f else (size.width - 32f) / (count - 1)
+                visibleRows.forEachIndexed { idx, row ->
+                    val x = if (count == 1) size.width / 2f else 16f + idx * stepX
+                    val y = bottomY - (row.fulfillmentPercent / 100f).coerceIn(0f, 1f) * usableHeight
+                    if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
-
-                if (count >= 1) {
-                    val path = Path()
-                    val stepX = if (count == 1) 0f else (size.width - 32f) / (count - 1)
-                    visibleRows.forEachIndexed { idx, row ->
-                        val x = if (count == 1) size.width / 2f else 16f + idx * stepX
-                        val y = bottomY - (row.fulfillmentPercent / 100f).coerceIn(0f, 1f) * usableHeight
-                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                    }
-                    if (count > 1) {
-                        drawPath(path = path, color = lineColor, style = Stroke(width = 5f))
-                    }
-                    visibleRows.forEachIndexed { idx, row ->
-                        val x = if (count == 1) size.width / 2f else 16f + idx * stepX
-                        val y = bottomY - (row.fulfillmentPercent / 100f).coerceIn(0f, 1f) * usableHeight
-                        drawCircle(color = dotColor, radius = 8f, center = Offset(x, y))
-                    }
+                if (count > 1) {
+                    drawPath(path = path, color = lineColor, style = Stroke(width = 5f))
+                }
+                visibleRows.forEachIndexed { idx, row ->
+                    val x = if (count == 1) size.width / 2f else 16f + idx * stepX
+                    val y = bottomY - (row.fulfillmentPercent / 100f).coerceIn(0f, 1f) * usableHeight
+                    drawCircle(color = dotColor, radius = 8f, center = Offset(x, y))
                 }
             }
         }
@@ -1041,6 +1009,7 @@ private fun ReportDataTableCard(groupLabel: String, rows: List<ReportRow>) {
         onToggle = { expanded = !expanded },
         headerTestTag = "breakdown_table_header",
         badgeText = "${rows.size} rows",
+        borderColor = MaterialTheme.colorScheme.primary,
         modifier = Modifier.testTag("report_breakdown_table_card")
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

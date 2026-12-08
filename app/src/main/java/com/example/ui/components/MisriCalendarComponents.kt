@@ -70,6 +70,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -849,6 +850,7 @@ fun DawoodiBohraDateDisplayChip(
     val dateBlue = Color(0xFF0284C7)
 
     Surface(
+        onClick = { showCalendarDialog = true },
         shape = outerChipShape,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.2.dp, CoralWarm.copy(alpha = 0.45f)),
@@ -871,136 +873,78 @@ fun DawoodiBohraDateDisplayChip(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Top: Gregorian Date directly in Fatimi Chip
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Left: HIJRI DATE directly in Fatimi Chip (clickable to open Fatimi Miqaat Calendar)
-                Row(
+                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { showCalendarDialog = true }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .size(32.dp)
+                        .clip(iconBadgeShape)
+                        .background(badgeBg)
+                        .border(1.dp, dateBlue.copy(alpha = 0.22f), iconBadgeShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(iconBadgeShape)
-                            .background(badgeBg)
-                            .border(1.dp, hijriPurple.copy(alpha = 0.22f), iconBadgeShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DarkMode,
-                            contentDescription = "Hijri Date",
-                            tint = hijriPurple,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Text(
-                            text = "HIJRI DATE",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 9.5.sp,
-                                letterSpacing = 1.0.sp
-                            ),
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "${todayMisri.day} $hijriMonthName",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 15.sp
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            color = hijriPurple,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag(dateTextTestTag)
-                        )
-                        Text(
-                            text = "${todayMisri.year}H",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 15.sp
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            color = hijriPurple,
-                            maxLines = 1
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.CalendarMonth,
+                        contentDescription = "Gregorian Date",
+                        tint = dateBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
+                Text(
+                    text = "$gregorianLine1 $gregorianLine2",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp
+                    ),
+                    color = dateBlue,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
-                // Right: DATE directly in Fatimi Chip (non-clickable Gregorian display)
-                Row(
+            // Below: Fatimi / Hijri Date directly in Fatimi Chip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(iconBadgeShape)
+                        .background(badgeBg)
+                        .border(1.dp, hijriPurple.copy(alpha = 0.22f), iconBadgeShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DarkMode,
+                        contentDescription = "Fatimi Date",
+                        tint = hijriPurple,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = "${todayMisri.day} $hijriMonthName ${todayMisri.year}H",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp
+                    ),
+                    color = hijriPurple,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(iconBadgeShape)
-                            .background(badgeBg)
-                            .border(1.dp, dateBlue.copy(alpha = 0.22f), iconBadgeShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CalendarMonth,
-                            contentDescription = "Gregorian Date",
-                            tint = dateBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Text(
-                            text = "DATE",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 9.5.sp,
-                                letterSpacing = 1.0.sp
-                            ),
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = gregorianLine1,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 15.sp
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            color = dateBlue,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = gregorianLine2,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 15.sp
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            color = dateBlue,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                        .testTag(dateTextTestTag)
+                )
             }
 
             HorizontalDivider(color = CoralWarm.copy(alpha = 0.20f))
@@ -1158,9 +1102,11 @@ fun DawoodiBohraMiqaatCalendarDialog(
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "Dawoodi Bohra Calendar & Miqaats",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
+                                    text = "Hijri Calendar",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontWeight = FontWeight.Bold
+                                    ),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
