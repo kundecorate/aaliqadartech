@@ -566,6 +566,13 @@ class MainViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
 
+    val seenHtOfficePaymentKeys: StateFlow<Set<String>?> = combine(activeChildSession, _previewChildArtisan) { session, preview ->
+        preview?.id ?: session?.artisanId.orEmpty()
+    }.distinctUntilChanged().flatMapLatest { artisanId ->
+        if (artisanId.isBlank()) flowOf(null)
+        else themePreferences.observeSeenHtOfficePaymentKeys("child_$artisanId")
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
     private val _activeReminderPopup = MutableStateFlow<ReminderPopupPrompt?>(null)
     val activeReminderPopup: StateFlow<ReminderPopupPrompt?> = _activeReminderPopup.asStateFlow()
 
@@ -1202,6 +1209,19 @@ class MainViewModel(
                 scopeKey = scopeKey,
                 dateKey = dateKey,
                 artisanIds = cleanIds
+            )
+        }
+    }
+
+    fun markHtOfficePaymentsSeen(paymentKeys: List<String>) {
+        val cleanKeys = paymentKeys.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanKeys.isEmpty()) return
+        val childId = _previewChildArtisan.value?.id ?: activeChildSession.value?.artisanId
+        if (childId.isNullOrBlank()) return
+        viewModelScope.launch {
+            themePreferences.markHtOfficePaymentsSeen(
+                scopeKey = "child_$childId",
+                paymentKeys = cleanKeys
             )
         }
     }

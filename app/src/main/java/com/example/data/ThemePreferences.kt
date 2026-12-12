@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppColorPalette
 import com.example.model.ArtisanScheduleConfig
@@ -33,6 +34,9 @@ class ThemePreferences(private val context: Context) {
 
     private fun warasPopupSeenKey(scopeKey: String) =
         stringPreferencesKey("waras_popup_seen_${scopeKey.ifBlank { "default" }}")
+
+    private fun htOfficeSeenKey(scopeKey: String) =
+        stringSetPreferencesKey("ht_office_payments_seen_${scopeKey.ifBlank { "default" }}")
 
     val themeMode: Flow<ThemeMode> = context.applicationContext.dataStore.data.map { prefs ->
         val raw = prefs[themeKey]
@@ -182,5 +186,23 @@ class ThemePreferences(private val context: Context) {
             .filter { it.isNotBlank() }
             .toSet()
         return dateKey to ids
+    }
+
+    fun observeSeenHtOfficePaymentKeys(scopeKey: String): Flow<Set<String>> =
+        context.applicationContext.dataStore.data.map { prefs ->
+            prefs[htOfficeSeenKey(scopeKey)] ?: emptySet()
+        }
+
+    suspend fun markHtOfficePaymentsSeen(
+        scopeKey: String,
+        paymentKeys: Collection<String>
+    ) {
+        val cleanKeys = paymentKeys.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanKeys.isEmpty()) return
+        val key = htOfficeSeenKey(scopeKey)
+        context.applicationContext.dataStore.edit { prefs ->
+            val current = prefs[key] ?: emptySet()
+            prefs[key] = current + cleanKeys
+        }
     }
 }

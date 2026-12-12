@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,12 +21,14 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -86,8 +89,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -106,6 +111,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.Artisan
@@ -152,6 +158,7 @@ import com.example.ui.components.WarasWishDialog
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.yield
 
 private enum class ChildDashboardSection(val label: String) {
     ALL("Overview"),
@@ -178,6 +185,9 @@ fun ArtisanChildPortalScreen(
     progressEvents: List<ArtisanProgressEvent>,
     dispatchReminders: List<DispatchReminder> = emptyList(),
     htOfficePayments: List<HtOfficePayment> = emptyList(),
+    seenHtOfficePaymentKeys: Set<String>? = null,
+    suppressHtOfficePopup: Boolean = false,
+    onMarkHtOfficePaymentsSeen: (List<String>) -> Unit = {},
     ordersById: Map<String, ToyOrder> = emptyMap(),
     scheduleConfig: ArtisanScheduleConfig = ArtisanScheduleConfig(),
     shownPopupSlotsToday: Set<Int> = emptySet(),
@@ -251,9 +261,15 @@ fun ArtisanChildPortalScreen(
     var progressTarget by remember { mutableStateOf<ArtisanAssignment?>(null) }
     var wishTargetArtisan by remember { mutableStateOf<Artisan?>(null) }
     var warasWishTargetArtisan by remember { mutableStateOf<Artisan?>(null) }
-    var showUnpairConfirm by remember { mutableStateOf(false) }
-    var collectionsExpanded by rememberSaveable { mutableStateOf(false) }
-    var progressLogExpanded by rememberSaveable { mutableStateOf(false) }
+    var showUnpairConfirm by rememberSaveable { mutableStateOf(false) }
+    var collectionsExpanded by rememberSaveable(artisanId) { mutableStateOf(false) }
+    var progressLogExpanded by rememberSaveable(artisanId) { mutableStateOf(false) }
+    var htOfficeExpanded by rememberSaveable(artisanId) { mutableStateOf(false) }
+    var htOfficeHighlighted by remember { mutableStateOf(false) }
+    var focusHtOfficeTrigger by remember { mutableStateOf(0) }
+    var acknowledgedHtKeysInSession by remember(artisanId) { mutableStateOf<Set<String>>(emptySet()) }
+    val htOfficeFocusRequester = remember { FocusRequester() }
+    val portalListState = rememberLazyListState()
 
     var currentDayKey by remember { mutableStateOf(DispatchCalendarEngine.formatLocalDateKey()) }
     var daytimeGreeting by remember { mutableStateOf(currentLocalDaytimeGreeting()) }
@@ -286,6 +302,52 @@ fun ArtisanChildPortalScreen(
         )
     }
 
+    val allHtOfficePaymentKeys = remember(htOfficePayments) {
+        htOfficePayments.map(::htOfficePaymentUniqueKey).distinct()
+    }
+    val unseenHtOfficePayments = remember(htOfficePayments, seenHtOfficePaymentKeys, acknowledgedHtKeysInSession) {
+        val seen = seenHtOfficePaymentKeys ?: return@remember emptyList()
+        htOfficePayments.filter { payment ->
+            val key = htOfficePaymentUniqueKey(payment)
+            key !in seen && key !in acknowledgedHtKeysInSession
+        }
+    }
+    val htOfficeCapsuleIndex = remember(
+        isOwnBirthdayToday,
+        artisanProfile,
+        otherBirthdayArtisansToday.size,
+        isOwnWarasToday,
+        otherWarasArtisansToday.size,
+        selectedSection
+    ) {
+        var idx = 0
+        idx += 1 // child_hero_banner
+        idx += 1 // child_dawoodi_bohra_date_chip
+        if (isOwnBirthdayToday && artisanProfile != null) idx += 1
+        if (otherBirthdayArtisansToday.isNotEmpty()) idx += 1
+        if (isOwnWarasToday && artisanProfile != null) idx += 1
+        if (otherWarasArtisansToday.isNotEmpty()) idx += 1
+        idx += 1 // child_kpi_grid
+        idx += 1 // child_section_chips
+        if (selectedSection == ChildDashboardSection.ALL || selectedSection == ChildDashboardSection.SCHEDULE) {
+            idx += 2 // child_dispatch_calendar + child_active_reminders
+        }
+        idx += 1 // child_assigned_orders_capsule
+        idx // child_ht_office_payments_capsule
+    }
+
+    LaunchedEffect(focusHtOfficeTrigger) {
+        if (focusHtOfficeTrigger > 0) {
+            yield()
+            portalListState.animateScrollToItem(htOfficeCapsuleIndex)
+            yield()
+            runCatching { htOfficeFocusRequester.requestFocus() }
+            htOfficeHighlighted = true
+            delay(2500L)
+            htOfficeHighlighted = false
+        }
+    }
+
     val displayName = artisanProfile?.artisanName?.ifBlank { null } ?: artisanName.ifBlank { "Artisan" }
 
     Box(
@@ -293,6 +355,7 @@ fun ArtisanChildPortalScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
+            state = portalListState,
             modifier = Modifier
                 .widthIn(max = 840.dp)
                 .fillMaxSize(),
@@ -318,158 +381,178 @@ fun ArtisanChildPortalScreen(
                         )
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Box(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 168.dp)
+                        ) {
                             AsyncImage(
                                 model = R.drawable.img_hero_workshop,
                                 contentDescription = "Handmade crochet workspace",
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(148.dp)
+                                    .matchParentSize()
                                     .background(MaterialTheme.colorScheme.primaryContainer),
                                 contentScale = ContentScale.Crop
                             )
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(148.dp)
+                                    .matchParentSize()
                                     .background(
                                         Brush.verticalGradient(
                                             listOf(
                                                 Color.Black.copy(alpha = 0.22f),
-                                                Color.Black.copy(alpha = 0.78f)
+                                                Color.Black.copy(alpha = 0.80f)
                                             )
                                         )
                                     )
                             )
 
-                            // Top Status Badges + Exit/Unpair Button
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                                    .align(Alignment.TopCenter),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .heightIn(min = 168.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (isOnline) {
-                                        SuccessGreen.copy(alpha = 0.9f)
-                                    } else {
-                                        WarningAmber.copy(alpha = 0.92f)
-                                    }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
-                                            contentDescription = null,
-                                            tint = if (isOnline) Color.White else Color(0xFF1F2937),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = if (isOnline) "Live Sync Active" else "Offline Queue",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isOnline) Color.White else Color(0xFF1F2937)
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    onClick = {
-                                        if (isPreviewMode) {
-                                            onDisconnectOrExitPreview()
-                                        } else {
-                                            showUnpairConfirm = true
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = Color.Black.copy(alpha = 0.55f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                // Top Status Badges + Exit/Unpair Button
+                                Row(
                                     modifier = Modifier
-                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag("child_exit_button")
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (isOnline) {
+                                            SuccessGreen.copy(alpha = 0.9f)
+                                        } else {
+                                            WarningAmber.copy(alpha = 0.92f)
+                                        }
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.LinkOff,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = if (isPreviewMode) "Exit Preview" else "Unpair",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color.White
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
+                                                contentDescription = null,
+                                                tint = if (isOnline) Color.White else Color(0xFF1F2937),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (isOnline) "Live Sync Active" else "Offline Queue",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isOnline) Color.White else Color(0xFF1F2937)
+                                            )
+                                        }
                                     }
-                                }
-                            }
 
-                            // Bottom Greeting & Avatar
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .align(Alignment.BottomStart)
-                                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                if (!artisanProfile?.photoUri.isNullOrBlank()) {
-                                    val avatarModel = rememberSyncedPhotoModel(artisanProfile?.photoUri)
-                                    AsyncImage(
-                                        model = avatarModel,
-                                        contentDescription = displayName,
+                                    Surface(
+                                        onClick = {
+                                            if (isPreviewMode) {
+                                                onDisconnectOrExitPreview()
+                                            } else {
+                                                showUnpairConfirm = true
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.Black.copy(alpha = 0.55f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                                         modifier = Modifier
-                                            .size(54.dp)
-                                            .clip(CircleShape)
-                                            .border(2.dp, Color.White, CircleShape),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(54.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary)
-                                            .border(2.dp, Color.White, CircleShape),
-                                        contentAlignment = Alignment.Center
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("child_exit_button")
                                     ) {
-                                        Text(
-                                            text = displayName.take(2).uppercase(),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimary
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.LinkOff,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = if (isPreviewMode) "Exit Preview" else "Unpair",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White
+                                            )
+                                        }
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "$daytimeGreeting, $displayName",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            append(if (isPreviewMode) "Artisan Portal Preview" else "Paired Artisan Workspace")
-                                            if (linkCode.isNotBlank()) append(" • $linkCode")
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        color = Color.White.copy(alpha = 0.88f)
-                                    )
+
+                                // Bottom Greeting (Line 1), Artisan Name (Line 2) & Avatar
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    if (!artisanProfile?.photoUri.isNullOrBlank()) {
+                                        val avatarModel = rememberSyncedPhotoModel(artisanProfile?.photoUri)
+                                        AsyncImage(
+                                            model = avatarModel,
+                                            contentDescription = displayName,
+                                            modifier = Modifier
+                                                .size(54.dp)
+                                                .clip(CircleShape)
+                                                .border(2.dp, Color.White, CircleShape),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(54.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary)
+                                                .border(2.dp, Color.White, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = displayName.take(2).uppercase(),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        Text(
+                                            text = "$daytimeGreeting,",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color.White.copy(alpha = 0.92f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.testTag("child_greeting_text")
+                                        )
+                                        Text(
+                                            text = displayName,
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.testTag("child_artisan_name_text")
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                append(if (isPreviewMode) "Artisan Portal Preview" else "Paired Artisan Workspace")
+                                                if (linkCode.isNotBlank()) append(" • $linkCode")
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            color = Color.White.copy(alpha = 0.88f)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -748,7 +831,11 @@ fun ArtisanChildPortalScreen(
 
                 item(key = "child_ht_office_payments_capsule") {
                     HtOfficeReceivedCapsule(
-                        payments = htOfficePayments
+                        payments = htOfficePayments,
+                        expanded = htOfficeExpanded,
+                        onToggle = { htOfficeExpanded = !htOfficeExpanded },
+                        focusRequester = htOfficeFocusRequester,
+                        isHighlighted = htOfficeHighlighted
                     )
                 }
             }
@@ -882,15 +969,37 @@ fun ArtisanChildPortalScreen(
 
     if (showUnpairConfirm) {
         ConfirmationDialog(
-            title = "Unpair Device",
-            message = "Unpair this device from $displayName's Artisan Dashboard? You can re-link later using an active Artisan link code.",
-            confirmLabel = "Unpair",
+            title = "Confirm Unpair",
+            message = "Are you sure you want to unpair this device from $displayName's Artisan Dashboard? You can re-link later using an active Artisan link code.",
+            confirmLabel = "Yes, Unpair",
+            dismissLabel = "Cancel",
             isDestructive = true,
             onConfirm = {
                 showUnpairConfirm = false
                 onDisconnectOrExitPreview()
             },
             onDismiss = { showUnpairConfirm = false }
+        )
+    }
+
+    if (unseenHtOfficePayments.isNotEmpty() && !suppressHtOfficePopup) {
+        val unseenTotal = unseenHtOfficePayments.sumOf { it.amount }
+        HtOfficeNewPaymentModalDialog(
+            newEntriesCount = unseenHtOfficePayments.size,
+            newEntriesTotal = unseenTotal,
+            onShow = {
+                acknowledgedHtKeysInSession = acknowledgedHtKeysInSession + allHtOfficePaymentKeys
+                onMarkHtOfficePaymentsSeen(allHtOfficePaymentKeys)
+                if (selectedSection != ChildDashboardSection.ALL && selectedSection != ChildDashboardSection.ORDERS) {
+                    selectedSection = ChildDashboardSection.ALL
+                }
+                htOfficeExpanded = true
+                focusHtOfficeTrigger += 1
+            },
+            onDismiss = {
+                acknowledgedHtKeysInSession = acknowledgedHtKeysInSession + allHtOfficePaymentKeys
+                onMarkHtOfficePaymentsSeen(allHtOfficePaymentKeys)
+            }
         )
     }
 
@@ -2263,32 +2372,148 @@ private fun ChildAssignedOrdersCapsule(
     }
 }
 
+private fun htOfficePaymentUniqueKey(payment: HtOfficePayment): String =
+    payment.id.ifBlank { HtOfficePaymentUtils.dedupKey(payment.refId, payment.accountNo) }
+
+@Composable
+private fun HtOfficeNewPaymentModalDialog(
+    newEntriesCount: Int,
+    newEntriesTotal: Double,
+    onShow: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.6.dp, SuccessGreen.copy(alpha = 0.65f)),
+            tonalElevation = 6.dp,
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ht_office_new_payment_modal")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(SuccessGreen.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AccountBalanceWallet,
+                        contentDescription = null,
+                        tint = SuccessGreen,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                Text(
+                    text = "HT Office Payment",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = "You have received amount from HT Office.\nPlease have a look.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("ht_office_new_payment_message")
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SuccessGreen.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.30f))
+                ) {
+                    Text(
+                        text = "$newEntriesCount new ${if (newEntriesCount == 1) "entry" else "entries"} • ${formatInr(newEntriesTotal)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SuccessGreen,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+
+                Button(
+                    onClick = onShow,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("ht_office_popup_show_button")
+                ) {
+                    Text(
+                        text = "Show",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun HtOfficeReceivedCapsule(
-    payments: List<HtOfficePayment>
+    payments: List<HtOfficePayment>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    focusRequester: FocusRequester,
+    isHighlighted: Boolean
 ) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+    var isFocused by remember { mutableStateOf(false) }
     val sortedPayments = remember(payments) {
         HtOfficePaymentUtils.sortDescending(payments)
     }
     val totalAmount = remember(sortedPayments) {
         sortedPayments.sumOf { it.amount }
     }
+    val activeFocusBorder = isHighlighted || isFocused
 
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.4.dp, SuccessGreen.copy(alpha = 0.58f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (activeFocusBorder) {
+                SuccessGreen.copy(alpha = 0.08f).compositeOver(MaterialTheme.colorScheme.surface)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        border = BorderStroke(
+            width = if (activeFocusBorder) 2.4.dp else 1.4.dp,
+            color = if (activeFocusBorder) SuccessGreen else SuccessGreen.copy(alpha = 0.58f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (activeFocusBorder) 4.dp else 0.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .focusRequester(focusRequester)
+            .onFocusChanged { isFocused = it.isFocused }
+            .focusable()
             .testTag("child_ht_office_capsule")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded }
+                    .clickable(onClick = onToggle)
                     .padding(horizontal = 14.dp, vertical = 10.dp)
                     .testTag("child_ht_office_capsule_header"),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2328,7 +2553,7 @@ private fun HtOfficeReceivedCapsule(
                     }
                 }
                 IconButton(
-                    onClick = { expanded = !expanded },
+                    onClick = onToggle,
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .testTag("child_ht_office_capsule_toggle")

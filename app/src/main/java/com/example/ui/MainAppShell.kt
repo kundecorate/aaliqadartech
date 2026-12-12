@@ -203,6 +203,7 @@ fun MainAppShell(currentUserId: String) {
     val shownPopupSlotsToday by viewModel.shownPopupSlotsToday.collectAsStateWithLifecycle()
     val seenBirthdayPopupRecord by viewModel.seenBirthdayPopupRecord.collectAsStateWithLifecycle()
     val seenWarasPopupRecord by viewModel.seenWarasPopupRecord.collectAsStateWithLifecycle()
+    val seenHtOfficePaymentKeys by viewModel.seenHtOfficePaymentKeys.collectAsStateWithLifecycle()
     val activeReminderPopup by viewModel.activeReminderPopup.collectAsStateWithLifecycle()
     val reportSummary by viewModel.reportSummary.collectAsStateWithLifecycle()
     val reportFilters by viewModel.reportFilters.collectAsStateWithLifecycle()
@@ -628,6 +629,9 @@ fun MainAppShell(currentUserId: String) {
                                 progressEvents = if (isPreviewChild) progressEvents.filter { it.artisanId == targetArtisanId } else childProgressEvents,
                                 dispatchReminders = if (isPreviewChild) dispatchReminders.filter { it.artisanId == targetArtisanId } else childDispatchReminders,
                                 htOfficePayments = portalHtOfficePayments,
+                                seenHtOfficePaymentKeys = seenHtOfficePaymentKeys,
+                                suppressHtOfficePopup = showBirthdayPopup || showWarasPopup || (activeReminderPopup != null) || showSignOutDialog,
+                                onMarkHtOfficePaymentsSeen = viewModel::markHtOfficePaymentsSeen,
                                 ordersById = if (isPreviewChild) orders.associateBy { it.id } else emptyMap(),
                                 scheduleConfig = artisanScheduleConfig,
                                 shownPopupSlotsToday = shownPopupSlotsToday,
